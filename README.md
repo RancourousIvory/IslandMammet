@@ -1,7 +1,5 @@
 # Island Mammet
 
-> **Disclaimer:** This plugin was created with the use of AI.
-
 > [!NOTE]
 > **AI disclosure:** This plugin was created with the use of AI (Anthropic's Claude).
 
