@@ -5,15 +5,16 @@ using System.Numerics;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface.Utility;
 using Dalamud.Interface.Windowing;
+using RancourousIvory.Theme;
 
 namespace IslandMammet;
 
-public sealed class MainWindow : Window
+public sealed class MainWindow : ThemedWindow
 {
-    private static readonly Vector4 Green = new(0.45f, 0.85f, 0.45f, 1f);
-    private static readonly Vector4 Amber = new(1f, 0.75f, 0.3f, 1f);
-    private static readonly Vector4 Red = new(1f, 0.45f, 0.4f, 1f);
-    private static readonly Vector4 Grey = new(0.6f, 0.6f, 0.6f, 1f);
+    private static readonly Vector4 Green = MammetTheme.Good;
+    private static readonly Vector4 Amber = MammetTheme.Warn;
+    private static readonly Vector4 Red = MammetTheme.Bad;
+    private static readonly Vector4 Grey = MammetTheme.Muted;
 
     private readonly Plugin plugin;
     private bool openSettingsTab;

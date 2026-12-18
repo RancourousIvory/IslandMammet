@@ -6,6 +6,7 @@ using Dalamud.Bindings.ImGui;
 using Dalamud.Game.ClientState.Conditions;
 using Dalamud.Interface.Utility;
 using Dalamud.Interface.Windowing;
+using RancourousIvory.Theme;
 
 namespace IslandMammet;
 
@@ -13,13 +14,13 @@ namespace IslandMammet;
 /// Compact "still short" materials widget, like ReSanctuary's todo widget. Used twice: rank-up
 /// materials and workshop-plan materials. Click a gathering material to flag it on the island map.
 /// </summary>
-public sealed class MaterialsWidget : Window
+public sealed class MaterialsWidget : ThemedWindow
 {
-    private static readonly Vector4 Amber = new(1f, 0.75f, 0.3f, 1f);
-    private static readonly Vector4 Grey = new(0.65f, 0.65f, 0.65f, 1f);
+    private static readonly Vector4 Amber = MammetTheme.Warn;
+    private static readonly Vector4 Grey = MammetTheme.Muted;
 
     /// <summary>Granary-expedition materials: can't be gathered or farmed, only brought back by the granaries.</summary>
-    public static readonly Vector4 GranaryColour = new(0.6f, 0.7f, 1f, 1f);
+    public static readonly Vector4 GranaryColour = MammetTheme.Info;
 
     private const ImGuiWindowFlags BaseFlags =
         ImGuiWindowFlags.NoTitleBar | ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.AlwaysAutoResize |
@@ -75,6 +76,7 @@ public sealed class MaterialsWidget : Window
 
     public override void PreDraw()
     {
+        base.PreDraw();
         Flags = BaseFlags;
         if (locked(plugin.Config))
             Flags |= ImGuiWindowFlags.NoMove;

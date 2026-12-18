@@ -5,6 +5,7 @@ using Dalamud.Bindings.ImGui;
 using Dalamud.Game.ClientState.Conditions;
 using Dalamud.Interface.Utility;
 using Dalamud.Interface.Windowing;
+using RancourousIvory.Theme;
 
 namespace IslandMammet;
 
@@ -12,11 +13,11 @@ namespace IslandMammet;
 /// Small borderless always-visible list of open island chores, in the style of Accountant's timer windows.
 /// Left-click a row to open the full checklist, right-click to tick it off for today.
 /// </summary>
-public sealed class ReminderWindow : Window
+public sealed class ReminderWindow : ThemedWindow
 {
-    private static readonly Vector4 Green = new(0.45f, 0.85f, 0.45f, 1f);
-    private static readonly Vector4 Amber = new(1f, 0.75f, 0.3f, 1f);
-    private static readonly Vector4 Grey = new(0.65f, 0.65f, 0.65f, 1f);
+    private static readonly Vector4 Green = MammetTheme.Good;
+    private static readonly Vector4 Amber = MammetTheme.Warn;
+    private static readonly Vector4 Grey = MammetTheme.Muted;
 
     private const ImGuiWindowFlags BaseFlags =
         ImGuiWindowFlags.NoTitleBar | ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.AlwaysAutoResize |
@@ -67,6 +68,7 @@ public sealed class ReminderWindow : Window
 
     public override void PreDraw()
     {
+        base.PreDraw();
         Flags = BaseFlags;
         if (plugin.Config.OverlayLocked)
             Flags |= ImGuiWindowFlags.NoMove;

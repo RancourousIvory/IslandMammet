@@ -5,6 +5,7 @@ using Dalamud.Bindings.ImGui;
 using Dalamud.Interface.Utility;
 using Dalamud.Interface.Windowing;
 using FFXIVClientStructs.FFXIV.Component.GUI;
+using RancourousIvory.Theme;
 
 namespace IslandMammet;
 
@@ -12,14 +13,14 @@ namespace IslandMammet;
 /// Small panel that appears beside the in-game workshop agenda while it's open: scan both weeks,
 /// next-week status, tomorrow-vs-plan check, and (if enabled) fill empty days from the plan.
 /// </summary>
-public sealed unsafe class AgendaWidget : Window
+public sealed unsafe class AgendaWidget : ThemedWindow
 {
     private const string AgendaAddon = "MJICraftSchedule";
 
-    private static readonly Vector4 Green = new(0.45f, 0.85f, 0.45f, 1f);
-    private static readonly Vector4 Amber = new(1f, 0.75f, 0.3f, 1f);
-    private static readonly Vector4 Red = new(1f, 0.45f, 0.4f, 1f);
-    private static readonly Vector4 Grey = new(0.65f, 0.65f, 0.65f, 1f);
+    private static readonly Vector4 Green = MammetTheme.Good;
+    private static readonly Vector4 Amber = MammetTheme.Warn;
+    private static readonly Vector4 Red = MammetTheme.Bad;
+    private static readonly Vector4 Grey = MammetTheme.Muted;
 
     private const ImGuiWindowFlags BaseFlags =
         ImGuiWindowFlags.NoTitleBar | ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.AlwaysAutoResize |
@@ -41,6 +42,7 @@ public sealed unsafe class AgendaWidget : Window
 
     public override void PreDraw()
     {
+        base.PreDraw();
         BgAlpha = Math.Max(plugin.Config.OverlayOpacity, 0.75f);
 
         // Dock beside the agenda window: to its right if there's room, otherwise to its left, and
