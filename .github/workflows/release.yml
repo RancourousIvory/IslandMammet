@@ -38,8 +38,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
         run: |
-          gh release create '${{ github.ref_name }}' IslandMammet/bin/Release/IslandMammet/latest.zip `
-            --title '${{ github.ref_name }}' --generate-notes
+          $tag = '${{ github.ref_name }}'
+          $zip = 'IslandMammet/bin/Release/IslandMammet/latest.zip'
+          # Running the job again for the same tag replaces the file instead of failing.
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) { gh release upload $tag $zip --clobber }
+          else { gh release create $tag $zip --title $tag --generate-notes }
+          exit $LASTEXITCODE
 
       - name: Update repo.json on main
         shell: pwsh
@@ -55,7 +60,9 @@ jobs:
           $manifest | Add-Member LastUpdate ([DateTimeOffset]::UtcNow.ToUnixTimeSeconds()) -Force
 
           git fetch origin main
+          if ($LASTEXITCODE -ne 0) { exit 1 }
           git checkout -B main origin/main
+          if ($LASTEXITCODE -ne 0) { exit 1 }
           ConvertTo-Json @($manifest) -Depth 5 | Set-Content repo.json -Encoding utf8NoBOM
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
@@ -63,6 +70,9 @@ jobs:
           git diff --cached --quiet
           if ($LASTEXITCODE -ne 0) {
             git commit -m "Update repo.json for $tag"
+            if ($LASTEXITCODE -ne 0) { exit 1 }
             git push origin main
+            # Without this push players never see the update, so the run has to fail.
+            if ($LASTEXITCODE -ne 0) { exit 1 }
           }
           exit 0

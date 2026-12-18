@@ -65,11 +65,11 @@ public sealed class MaterialsWidget : ThemedWindow
         if (onlyOnIsland(c) && !plugin.Tracker.IsOnIsland)
             return false;
         var cond = Plugin.Condition;
-        if (c.HideInDuty && cond[ConditionFlag.BoundByDuty])
+        if (c.HideInDuty && (cond[ConditionFlag.BoundByDuty] || cond[ConditionFlag.BoundByDuty56] || cond[ConditionFlag.BoundByDuty95]))
             return false;
         if (c.HideInCombat && cond[ConditionFlag.InCombat])
             return false;
-        if (c.HideInCutscene && (cond[ConditionFlag.OccupiedInCutSceneEvent] || cond[ConditionFlag.WatchingCutscene]))
+        if (c.HideInCutscene && (cond[ConditionFlag.OccupiedInCutSceneEvent] || cond[ConditionFlag.WatchingCutscene] || cond[ConditionFlag.WatchingCutscene78]))
             return false;
         return rows(ch).Any(r => !r.Done);
     }
@@ -104,7 +104,7 @@ public sealed class MaterialsWidget : ThemedWindow
 
             var min = ImGui.GetItemRectMin() with { X = ImGui.GetWindowPos().X };
             var max = ImGui.GetItemRectMax() with { X = ImGui.GetWindowPos().X + ImGui.GetWindowWidth() };
-            if (ImGui.IsMouseHoveringRect(min, max))
+            if (ImGui.IsWindowHovered() && ImGui.IsMouseHoveringRect(min, max))
             {
                 var tip = $"{row.Left} more · {row.Source}";
                 if (granary)

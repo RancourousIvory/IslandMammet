@@ -19,15 +19,19 @@ public sealed unsafe class Tracker
     private readonly Queue<int> scanQueue = new();
     private readonly List<int> scanRetry = new();
     private int scanTarget = -1;
-    private int scanFrames;
+    private long scanStart;
+    private long scanReadySince;
     private int scanReadyFrames;
     private bool scanSettled;
     private int scanRecorded = -1;
     private int scanRestoreCycle = -1;
     private bool scanRetried;
 
+    private const int ShortestCraftHours = 4;
+
     private const int ScanSettleFrames = 10;   // agenda must report ready this many frames in a row
-    private const int ScanTimeoutFrames = 300; // ~5 s per day before moving on
+    private const int ScanSettleMs = 150;      // ... and for at least this long
+    private const int ScanTimeoutMs = 5000;    // per day before moving on
 
     /// <summary>Scan progress for the agenda widget: days done of 14.</summary>
     public int ScanDone { get; private set; }
@@ -130,8 +134,12 @@ public sealed unsafe class Tracker
         s.ProgressRow = island.CurrentProgress;
         s.CabinLevel = island.CabinLevel;
         s.Groove = (int)mji->CurrentGroove;
-        s.CurrentPopularity = mji->CurrentPopularity;
-        s.NextPopularity = mji->NextPopularity;
+        if (DemandLoaded(mji) && mji->CurrentCycleDay == IslandTime.CycleNumber(now) - 1)
+        {
+            s.CurrentPopularity = mji->CurrentPopularity;
+            s.NextPopularity = mji->NextPopularity;
+            s.PopularityWeek = IslandTime.WeekStart(now);
+        }
 
         var workshops = new List<int>();
         for (var i = 0; i < 4; i++)
@@ -242,6 +250,18 @@ public sealed unsafe class Tracker
         }
     }
 
+    /// <summary>Whether the game has fetched popularity and supply data, and it isn't out of date.</summary>
+    private bool DemandLoaded(MJIManager* mji)
+    {
+        if (mji->DemandDirty)
+            return false;
+        var bytes = mji->SupplyAndDemandShifts;
+        foreach (var id in plugin.Data.Crafts.Keys)
+            if (id < bytes.Length && bytes[(int)id] != 0)
+                return true;
+        return false; // never fetched
+    }
+
     /// <summary>
     /// The game keeps one byte per craft: high nibble = supply tier (0 Nonexistent … 4 Overflowing),
     /// low nibble = demand shift (0 Skyrocketing … 4 Plummeting). It is filled once the game has
@@ -249,20 +269,18 @@ public sealed unsafe class Tracker
     /// </summary>
     private void ReadSupply(MJIManager* mji, CharacterState ch, DateTime now)
     {
-        var bytes = mji->SupplyAndDemandShifts;
-        var any = false;
-        foreach (var id in plugin.Data.Crafts.Keys)
-            if (id < bytes.Length && bytes[(int)id] != 0)
-                any = true;
-        if (!any || mji->DemandDirty)
-            return; // never fetched, or stale
-
-        var season = EnsureSeason(ch, now);
+        // Right after a reset the game can still be on yesterday's cycle; don't file that under today.
         var cycle = IslandTime.CycleNumber(now);
+        if (!DemandLoaded(mji) || mji->CurrentCycleDay != cycle - 1)
+            return;
+
+        var bytes = mji->SupplyAndDemandShifts;
+        var season = EnsureSeason(ch, now);
         var hour = (int)(now - IslandTime.DayStart(now)).TotalHours;
 
-        // Keep the earliest reading of each day: it has the fewest of our own sales mixed in.
-        if (season.SupplyReadHour[cycle - 1] >= 0 && season.SupplyReadHour[cycle - 1] <= hour)
+        // Keep the earliest reading of each day: it has the fewest of our own sales mixed in. Nothing
+        // can finish in the first 4 hours, so until then a newer reading may replace an older one.
+        if (hour >= ShortestCraftHours && season.SupplyReadHour[cycle - 1] >= 0 && season.SupplyReadHour[cycle - 1] <= hour)
             return;
         season.SupplyReadHour[cycle - 1] = hour;
 
@@ -295,8 +313,6 @@ public sealed unsafe class Tracker
         var week = IslandTime.WeekStart(now);
         if (ch.Season.WeekStart != week)
         {
-            if (ch.Season.WeekStart != default)
-                ch.PreviousSeason = ch.Season;
             ch.Season = new SeasonLog { WeekStart = week };
         }
         return ch.Season;
@@ -538,6 +554,13 @@ public sealed unsafe class Tracker
             $"flags {data->Flags1}/{data->Flags2} update {data->UpdateState} · " +
             $"rest={rest}";
 
+        // Bit n of RestCycles = cycle n (0-13). Each week always has at least one, so an empty week
+        // means it isn't loaded.
+        var restMask = data->RestCycles & 0x3FFF;
+        if ((restMask & 0x7F) != 0 && restMask >> 7 != 0)
+            ch.GameRestDays = Enumerable.Range(0, 14).Where(c => (restMask & (1u << c)) != 0)
+                .Select(c => IslandTime.WeekStart(now).AddDays(c)).ToHashSet();
+
         var day = IslandTime.WeekStart(now).AddDays(cycle);
         var dayOk = rest || (scheduled > 0 && scheduled >= needed);
 
@@ -637,7 +660,7 @@ public sealed unsafe class Tracker
     public bool StartScan()
     {
         var agent = AgentMJICraftSchedule.Instance();
-        if (agent == null || !agent->AgentInterface.IsAgentActive() || agent->Data == null)
+        if (agent == null || !agent->AgentInterface.IsAgentActive() || agent->Data == null || plugin.AgendaWriter.Busy)
             return false;
 
         scanQueue.Clear();
@@ -651,6 +674,15 @@ public sealed unsafe class Tracker
         scanRestoreCycle = agent->Data->CycleDisplayed;
         scanTarget = -1;
         return true;
+    }
+
+    /// <summary>Drops a running scan (logout or character switch).</summary>
+    public void StopScan()
+    {
+        scanQueue.Clear();
+        scanRetry.Clear();
+        scanTarget = -1;
+        scanRestoreCycle = -1;
     }
 
     private static bool readyFlagSeen;
@@ -679,7 +711,8 @@ public sealed unsafe class Tracker
         return (available || !readyFlagSeen) && !busy;
     }
 
-    private static bool AnyScheduled(AgentMJICraftSchedule.ScheduleData* data)
+    /// <summary>Whether any workshop has crafts on the displayed day.</summary>
+    public static bool AnyScheduled(AgentMJICraftSchedule.ScheduleData* data)
     {
         for (var i = 0; i < data->WorkshopSchedules.Length; i++)
             if (data->WorkshopSchedules[i].NumScheduleEntries > 0)
@@ -696,10 +729,7 @@ public sealed unsafe class Tracker
         if (agent == null || !agent->AgentInterface.IsAgentActive() || agent->Data == null)
         {
             // Agenda closed mid-scan: stop.
-            scanQueue.Clear();
-            scanRetry.Clear();
-            scanTarget = -1;
-            scanRestoreCycle = -1;
+            StopScan();
             return;
         }
 
@@ -707,17 +737,18 @@ public sealed unsafe class Tracker
         {
             // Wait until the day is shown and loaded for a few frames in a row; ReadWorkshopAgenda then
             // records it (scanRecorded) and the scan moves on. Days that never load get one retry.
-            scanFrames++;
+            var nowMs = Environment.TickCount64;
             var ready = agent->Data->CycleDisplayed == scanTarget && AgendaReady(agent->Data);
-            scanReadyFrames = ready ? scanReadyFrames + 1 : 0;
-            scanSettled = scanReadyFrames >= ScanSettleFrames;
+            if (!ready) scanReadyFrames = 0;
+            else if (scanReadyFrames++ == 0) scanReadySince = nowMs;
+            scanSettled = scanReadyFrames >= ScanSettleFrames && nowMs - scanReadySince >= ScanSettleMs;
 
             if (scanRecorded == scanTarget)
             {
                 ScanDone++;
                 scanTarget = -1;
             }
-            else if (scanFrames > ScanTimeoutFrames)
+            else if (nowMs - scanStart > ScanTimeoutMs)
             {
                 if (scanRetried) { ScanSkipped.Add(scanTarget); ScanDone++; }
                 else scanRetry.Add(scanTarget);
@@ -737,7 +768,7 @@ public sealed unsafe class Tracker
         if (scanQueue.Count > 0)
         {
             scanTarget = scanQueue.Dequeue();
-            scanFrames = 0;
+            scanStart = Environment.TickCount64;
             scanReadyFrames = 0;
             scanSettled = false;
             scanRecorded = -1;

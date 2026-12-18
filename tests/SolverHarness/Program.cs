@@ -53,6 +53,32 @@ Run("Rank 9, 3 workshops", new SolverInput
     FirstCycle = 1, RestsRemaining = 2,
 }, true);
 
+// 4) Workshop V.
+Run("Rank 20, Workshop V", new SolverInput
+{
+    Data = data, Rank = rank, WorkshopTiers = [5, 5, 5, 5], GrooveCap = 45, PopularityRow = pop,
+    FirstCycle = 1, RestsRemaining = 2,
+}, true);
+Check(data.WorkshopRatioFor(5) == 140, "Workshop V ratio is 140%");
+
+// 5) Rest days set in game are kept.
+var fixedRests = new Solver(new SolverInput
+{
+    Data = data, Rank = 9, WorkshopTiers = [2, 2, 2], GrooveCap = 15, PopularityRow = pop,
+    FirstCycle = 1, RestsRemaining = 2, FixedRests = [3, 5],
+}).Plan(true);
+Check(fixedRests.Days.Where(d => d.Rest).Select(d => d.Cycle).SequenceEqual([3, 5]), "plans around fixed rest days");
+
+// 6) Too few crafts to fill a day: rest, with a note, instead of a nonsense value.
+var oneCraft = data.Crafts.Values.First(c => c.LevelReq <= 9).Id;
+var impossible = new Solver(new SolverInput
+{
+    Data = data, Rank = 9, WorkshopTiers = [2, 2, 2], GrooveCap = 15, PopularityRow = pop,
+    FirstCycle = 1, RestsRemaining = 2, Excluded = data.Crafts.Keys.Where(id => id != oneCraft).ToHashSet(),
+}).Plan(true);
+Check(impossible.Total == 0 && impossible.Days.Count == 7 && impossible.Days.All(d => d.Rest) && impossible.Notes.Count == 1,
+    "an impossible week is worth 0 and says why");
+
 Console.WriteLine(fails == 0 ? "\nAll checks passed." : $"\n{fails} check(s) failed.");
 Environment.ExitCode = fails == 0 ? 0 : 1;
 

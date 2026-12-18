@@ -24,6 +24,7 @@ public sealed class Plugin : IDalamudPlugin
     [PluginService] internal static IGameGui GameGui { get; private set; } = null!;
 
     private const string Command = "/island";
+    private const string LongCommand = "/islandmammet"; // in case another plugin takes the short one
 
     public static readonly Chore[] AllChores =
         [Chore.Pasture, Chore.Cropland, Chore.Granary, Chore.WorkshopCheck, Chore.WorkshopNextWeek];
@@ -42,6 +43,7 @@ public sealed class Plugin : IDalamudPlugin
 
     private DateTime lastRead = DateTime.MinValue;
     private DateTime lastSave = DateTime.MinValue;
+    private DateTime lastSaveCheck = DateTime.MinValue;
     private bool wasOnIsland;
     private bool dirty;
 
@@ -68,6 +70,8 @@ public sealed class Plugin : IDalamudPlugin
             HelpMessage = "Open the island chores checklist. '/island check' brings back a dismissed reminder window.",
         });
 
+        CommandManager.AddHandler(LongCommand, new CommandInfo(OnCommand) { HelpMessage = "Same as /island." });
+
         dtrEntry = DtrBar.Get("Island Mammet");
         dtrEntry.OnClick = _ => mainWindow.Toggle();
 
@@ -84,6 +88,7 @@ public sealed class Plugin : IDalamudPlugin
         PluginInterface.UiBuilder.OpenMainUi -= mainWindow.Toggle;
         PluginInterface.UiBuilder.OpenConfigUi -= mainWindow.OpenSettings;
         CommandManager.RemoveHandler(Command);
+        CommandManager.RemoveHandler(LongCommand);
         dtrEntry.Remove();
         windows.RemoveAllWindows();
         if (dirty) Config.Save();
@@ -135,8 +140,32 @@ public sealed class Plugin : IDalamudPlugin
         return s.Detail;
     }
 
-    public List<Chore> OpenChores(CharacterState ch, DateTime now) =>
-        AllChores.Where(c => Config.IsTracked(c) && IsDue(c, now) && !IsDone(ch, c, now)).ToList();
+    // The overlay and the info bar ask for these every frame; work them out twice a second.
+    private static readonly TimeSpan StatusCacheTime = TimeSpan.FromMilliseconds(500);
+    private List<Chore>? openCache;
+    private DateTime openCacheTime;
+    private List<(string Label, string Status, string Tooltip)>? warningsCache;
+    private DateTime warningsCacheTime;
+
+    public List<Chore> OpenChores(CharacterState ch, DateTime now)
+    {
+        if (openCache == null || now - openCacheTime >= StatusCacheTime)
+        {
+            openCache = AllChores.Where(c => Config.IsTracked(c) && IsDue(c, now) && !IsDone(ch, c, now)).ToList();
+            openCacheTime = now;
+        }
+        return openCache;
+    }
+
+    /// <summary>Makes cached statuses refresh on next use (a chore was ticked, settings changed, another character).</summary>
+    public void ClearCaches()
+    {
+        openCache = null;
+        warningsCache = null;
+        neededCache = null;
+        planMaterialsCache = null;
+        rankCache = null;
+    }
 
     public static string Label(Chore chore) => chore switch
     {
@@ -153,15 +182,69 @@ public sealed class Plugin : IDalamudPlugin
         var ch = Character;
         if (ch == null) return;
         ch.Get(chore).ManualDoneUtc = done ? DateTime.UtcNow : null;
-        dirty = true;
+        ClearCaches();
+        Save();
+    }
+
+    private void Save()
+    {
+        Config.Save();
+        lastSave = DateTime.UtcNow;
+        dirty = false;
+        if (Config.Characters.TryGetValue(characterId, out var ch))
+            savedState = StateKey(ch);
     }
 
     // ------------------------------------------------------------ main loop
 
+    private ulong characterId;
+    private string savedState = string.Empty;
+
+    /// <summary>
+    /// What matters in the saved state, without the "last seen" times that change on every read. The
+    /// config is only written when this changes (or every few minutes, to keep those times).
+    /// </summary>
+    private static string StateKey(CharacterState ch)
+    {
+        var s = ch.Island;
+        var h = new HashCode();
+        foreach (var (pouch, n) in s.Stock) { h.Add(pouch); h.Add(n); }
+        foreach (var (day, shops) in ch.AgendaByDay)
+        {
+            h.Add(day);
+            foreach (var craft in shops.SelectMany(w => w)) h.Add(craft);
+        }
+        foreach (var d in ch.GameRestDays) h.Add(d);
+        foreach (var hour in ch.Season.SupplyReadHour) h.Add(hour);
+        return string.Join("|", h.ToHashCode(), s.Rank, s.Xp, s.ProgressRow, s.Groove, s.CurrentPopularity, s.NextPopularity, s.PopularityWeek.Ticks,
+            string.Join(",", s.WorkshopLevels), string.Join(",", s.GranaryLevels), s.LandmarkCount, s.UnderConstruction, s.WorkshopsInUse,
+            s.OwnedTools.Count, s.UnlockedRecipes.Count, ch.CraftedRecipes.Count, ch.ScheduledDays.Count,
+            string.Join(",", ch.Chores.Select(c => $"{c.Key}{c.Value.Ok}{c.Value.Short}")));
+    }
+
+    /// <summary>Logged out or switched character: save the old one and drop everything that belonged to them.</summary>
+    private void CharacterChanged(ulong id)
+    {
+        if (dirty)
+            Save();
+        characterId = id;
+        savedState = string.Empty;
+        Tracker.StopScan();
+        AgendaWriter.Cancel();
+        AgendaWriter.Log.Clear();
+        Planner.Reset();
+        ClearCaches();
+        reminderWindow.DismissedForDay = null;
+        wasOnIsland = false;
+    }
+
     private void OnUpdate(IFramework framework)
     {
-        var ch = Character;
-        if (ch == null || !ClientState.IsLoggedIn)
+        var ch = ClientState.IsLoggedIn ? Character : null;
+        var id = ch == null ? 0 : PlayerState.ContentId;
+        if (id != characterId)
+            CharacterChanged(id);
+        if (ch == null)
         {
             dtrEntry.Shown = false;
             return;
@@ -197,7 +280,8 @@ public sealed class Plugin : IDalamudPlugin
 
         // Leaving the island with chores still open brings a dismissed overlay back.
         var onIsland = Tracker.IsOnIsland;
-        if (wasOnIsland && !onIsland)
+        var leftIsland = wasOnIsland && !onIsland;
+        if (leftIsland)
             reminderWindow.DismissedForDay = null;
         wasOnIsland = onIsland;
 
@@ -206,11 +290,11 @@ public sealed class Plugin : IDalamudPlugin
         Planner.Update(ch, now, replanRequested);
         replanRequested = false;
 
-        if (dirty && (now - lastSave).TotalSeconds >= 30)
+        if (dirty && (leftIsland || (now - lastSaveCheck).TotalSeconds >= 30))
         {
-            Config.Save();
-            lastSave = now;
-            dirty = false;
+            lastSaveCheck = now;
+            if (leftIsland || (now - lastSave).TotalMinutes >= 5 || StateKey(ch) != savedState)
+                Save();
         }
     }
 
@@ -334,7 +418,6 @@ public sealed class Plugin : IDalamudPlugin
         return true;
     }
 
-    /// <summary>Extra lines for the reminder window beyond the daily chores.</summary>
     private RankUpStatus? rankCache;
     private DateTime rankCacheTime;
 
@@ -350,7 +433,18 @@ public sealed class Plugin : IDalamudPlugin
         return rankCache;
     }
 
+    /// <summary>Extra lines for the reminder window beyond the daily chores.</summary>
     public List<(string Label, string Status, string Tooltip)> Warnings(CharacterState ch, DateTime now)
+    {
+        if (warningsCache == null || now - warningsCacheTime >= StatusCacheTime)
+        {
+            warningsCache = BuildWarnings(ch, now);
+            warningsCacheTime = now;
+        }
+        return warningsCache;
+    }
+
+    private List<(string Label, string Status, string Tooltip)> BuildWarnings(CharacterState ch, DateTime now)
     {
         var list = new List<(string, string, string)>();
         var nl = Environment.NewLine;
@@ -404,6 +498,8 @@ public sealed class Plugin : IDalamudPlugin
         return list;
     }
 
+    private (string Text, string Tooltip) shownDtr;
+
     private void UpdateDtr(List<Chore> open)
     {
         dtrEntry.Shown = Config.ShowServerInfoBar;
@@ -412,10 +508,15 @@ public sealed class Plugin : IDalamudPlugin
 
         var tracked = AllChores.Count(c => Config.IsTracked(c));
         var done = tracked - open.Count;
-        dtrEntry.Text = open.Count == 0 ? "Island ✓" : $"Island {done}/{tracked}";
-        dtrEntry.Tooltip = open.Count == 0
+        var text = open.Count == 0 ? "Island ✓" : $"Island {done}/{tracked}";
+        var tooltip = open.Count == 0
             ? "Island chores done"
             : "Open: " + string.Join(", ", open.Select(Label));
+        if ((text, tooltip) == shownDtr)
+            return;
+        shownDtr = (text, tooltip);
+        dtrEntry.Text = text;
+        dtrEntry.Tooltip = tooltip;
     }
 
     private void OnCommand(string command, string args)

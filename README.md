@@ -5,7 +5,7 @@
 
 A Dalamud plugin (API 15) for Island Sanctuary: daily chore reminders, a built-in workshop planner, and a rank-up todo list.
 
-The checklist window (`/island`) has four tabs: **Chores**, **Workshop plan**, **Rank up**, **Settings**.
+The checklist window (`/island`, or `/islandmammet`) has four tabs: **Chores**, **Workshop plan**, **Rank up**, **Settings**.
 
 ## Chores
 
@@ -54,8 +54,8 @@ A built-in solver plans the rest of this week and a draft of next week. It doesn
 - **XP:** each workshop earns a flat 70 XP per hour while crafting, whatever it makes, so every plan fills all 24 hours. Craft choice only changes cowries.
 - **Value:** base value × workshop tier × groove × popularity × supply, doubled for efficiency-bonus crafts, using the game's tables and 32-bit maths.
 - **Supply:** each craft follows one of 12 weekly paths (peak on cycle 2–7, weak or strong). Each day the plugin records the supply and demand shift your island shows and rules out paths that don't fit. Unknown paths are averaged, so early-week plans are estimates. The plan shows how much of each day's value comes from known supply.
-- **Rest days:** two per week; cycle 1 when planning a fresh week, plus the weakest remaining day.
-- **Materials:** by default the plan only uses crafts your storehouse can cover; anything left out is listed. You can also exclude crafts by hand.
+- **Rest days:** the ones set in game, once you've opened the agenda. Turn off **Plan around the rest days set in game** to have it pick them instead: cycle 1 when planning a fresh week, plus the weakest remaining day.
+- **Materials:** by default the plan only uses crafts your storehouse can cover; anything left out is listed. Next week only gets what this week leaves over. You can also exclude crafts by hand.
 - **Layout:** "Workshops 1–3" plus "Workshop 4", like Squawkbot.
 
 To feed it, once a day on the island open the agenda's **supply & demand** view (that's when the game loads supply data), and open the agenda itself so it can see what you scheduled.
@@ -83,9 +83,9 @@ Squawkbot (Overseas Casuals Discord) knows supply peaks before the week starts, 
 
 Off by default. Turn on **Let Island Mammet fill the agenda** in Settings, open the workshop agenda on the island, and use **Set in agenda** on a day (or **Set remaining days / Set next week**).
 
-- It sends the same scheduling requests as picking crafts in the agenda window, one every few frames.
-- It only fills days whose workshops are all empty, never removes or replaces crafts, and skips days set as rest days in game (change rest days yourself).
-- After each day it re-reads the agenda and stops if what's there doesn't match the plan.
+- It sends the same scheduling requests as picking crafts in the agenda window, a few a second, and waits for each day to load first.
+- It only fills days whose workshops are all empty, never removes or replaces crafts, and skips days set as rest days in game (change rest days yourself), days that have already started, and days with a craft you haven't unlocked.
+- After each day it re-reads the agenda and stops if the crafts or their start hours don't match the plan.
 - Next week's plan is an estimate until supply peaks show up, so setting one day at a time earns more than setting the whole week on Tuesday.
 - Third-party tools are against the game's terms of service, and anything that acts on the server carries more risk than just reading.
 

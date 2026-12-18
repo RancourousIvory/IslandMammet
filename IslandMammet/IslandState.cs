@@ -51,6 +51,21 @@ public class IslandSnapshot
     public int CurrentPopularity { get; set; } = -1;
     public int NextPopularity { get; set; } = -1;
 
+    /// <summary>Start of the island week the two popularity rows were read in.</summary>
+    public DateTime PopularityWeek { get; set; }
+
+    /// <summary>
+    /// Popularity rows for the week containing <paramref name="now"/> and the one after, or -1 when
+    /// not known. After a weekly reset, last week's "next" row is this week's.
+    /// </summary>
+    public (int This, int Next) PopularityAt(DateTime now)
+    {
+        var week = IslandTime.WeekStart(now);
+        return PopularityWeek == week ? (CurrentPopularity, NextPopularity)
+            : PopularityWeek == week.AddDays(-7) ? (NextPopularity, -1)
+            : (-1, -1);
+    }
+
     /// <summary>MJIItemPouch row → count in the island storehouse.</summary>
     public Dictionary<uint, int> Stock { get; set; } = new();
     public DateTime StockSeenUtc { get; set; }

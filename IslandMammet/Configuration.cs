@@ -64,8 +64,11 @@ public class CharacterState
     /// <summary>Squawkbot posts imported as plans, by season start (Tuesday 08:00 UTC).</summary>
     public Dictionary<DateTime, ImportedWeek> ImportedPlans { get; set; } = new();
 
-    /// <summary>Last season's log, kept so the week change doesn't lose data mid-read.</summary>
-    public SeasonLog? PreviousSeason { get; set; }
+    /// <summary>
+    /// Rest days set in game for this week and next, by the day's 08:00 UTC start. Empty until the
+    /// agenda has been opened.
+    /// </summary>
+    public HashSet<DateTime> GameRestDays { get; set; } = new();
 
     public ChoreState Get(Chore chore)
     {
@@ -106,6 +109,9 @@ public class Configuration : IPluginConfiguration
 
     // Workshop solver.
     public bool LimitPlansToStock { get; set; } = true;
+
+    /// <summary>Plan around the rest days already set in game instead of picking the weakest days.</summary>
+    public bool FollowGameRestDays { get; set; } = true;
 
     /// <summary>Use an imported Squawkbot plan instead of the solver's when one exists for that week.</summary>
     public bool PreferImportedPlan { get; set; } = true;

@@ -15,9 +15,14 @@ public sealed class Planner
     private string lastKey = string.Empty;
     private Task? running;
     private DateTime lastCheck = DateTime.MinValue;
+    private volatile int generation; // bumped by Reset, so a solve started for another character is thrown away
 
-    public WeekPlan? SolverThisWeek { get; private set; }
-    public WeekPlan? SolverNextWeek { get; private set; }
+    /// <summary>Both solver plans, swapped in together so the UI never shows a new one beside an old one.</summary>
+    private sealed record Plans(int Generation, WeekPlan? ThisWeek, WeekPlan? NextWeek);
+    private volatile Plans plans = new(0, null, null);
+
+    public WeekPlan? SolverThisWeek => plans.Generation == generation ? plans.ThisWeek : null;
+    public WeekPlan? SolverNextWeek => plans.Generation == generation ? plans.NextWeek : null;
     public WeekPlan? ImportedThisWeek { get; private set; }
     public WeekPlan? ImportedNextWeek { get; private set; }
 
@@ -28,6 +33,17 @@ public sealed class Planner
     public bool Busy => running is { IsCompleted: false };
 
     public Planner(Plugin plugin) => this.plugin = plugin;
+
+    /// <summary>Forgets every plan (logout or character switch).</summary>
+    public void Reset()
+    {
+        generation++;
+        lastKey = string.Empty;
+        lastCheck = DateTime.MinValue;
+        ImportedThisWeek = null;
+        ImportedNextWeek = null;
+        Error = null;
+    }
 
     /// <summary>Called from the framework loop; re-plans when anything relevant changed.</summary>
     public void Update(CharacterState ch, DateTime now, bool force = false)
@@ -41,11 +57,13 @@ public sealed class Planner
             return;
 
         var season = Tracker.EnsureSeason(ch, now);
+        var popularity = island.PopularityAt(now);
+        var today = IslandTime.CycleNumber(now);
         var key = string.Join("|",
-            IslandTime.DayStart(now).Ticks, island.Rank, island.CurrentPopularity, island.NextPopularity,
+            IslandTime.DayStart(now).Ticks, island.Rank, popularity.This, popularity.Next,
             island.LandmarkCount, string.Join(",", island.WorkshopLevels), island.WorkshopsInUse,
-            season.SupplyReadHour.Count(h => h >= 0), season.Agenda.Sum(a => a.Value.Sum(w => w.Count)),
-            string.Join(",", season.RestCycles), island.StockSeenUtc.Ticks / TimeSpan.TicksPerHour,
+            season.SupplyReadHour.Count(h => h >= 0), season.Supply.Sum(s => (long)s.Key * (s.Value[today - 1] + 2)), season.Agenda.Sum(a => a.Value.Sum(w => w.Count)),
+            string.Join(",", season.RestCycles), string.Join(",", ch.GameRestDays.Select(d => d.Ticks)), plugin.Config.FollowGameRestDays, island.StockSeenUtc.Ticks / TimeSpan.TicksPerHour,
             plugin.Config.LimitPlansToStock, string.Join(",", plugin.Config.ExcludedCrafts.OrderBy(x => x)),
             string.Join(",", ch.ImportedPlans.Values.Select(p => p.ImportedUtc.Ticks)));
         if (!force && key == lastKey)
@@ -60,21 +78,85 @@ public sealed class Planner
 
         // Copy everything the solver needs while on the game thread.
         var thisInput = BuildThisWeek(ch, season, now);
-        var nextInput = BuildNextWeek(ch);
+        var nextInput = BuildNextWeek(ch, now);
+        var setToday = AgendaMaterials(season, today, HourOf(now));
+        var setLater = Enumerable.Range(today + 1, 7 - today).Where(c => IsSet(season, c))
+            .ToDictionary(c => c, c => AgendaMaterials(season, c, -1));
+        var importedThisWeek = plugin.Config.PreferImportedPlan ? ImportedThisWeek : null;
+        var workshops = island.ActiveWorkshopTiers.Length;
+        var run = generation;
         running = Task.Run(() =>
         {
             try
             {
-                SolverThisWeek = thisInput == null ? null : SolveWithStock(thisInput, forNextWeek: false);
-                SolverNextWeek = nextInput == null ? null : SolveWithStock(nextInput, forNextWeek: true);
-                Error = null;
+                // Today's crafts that haven't started still take materials, so neither week can plan on those.
+                var thisWeek = thisInput == null ? null : SolveWithStock(thisInput, Less(thisInput.Stock, setToday), forNextWeek: false);
+                WeekPlan? nextWeek = null;
+                if (nextInput != null)
+                {
+                    // Next week gets what's left after this week: crafts set in the agenda, or planned ones for days not set.
+                    var stock = Less(nextInput.Stock, setToday);
+                    foreach (var day in setLater.Values)
+                        stock = Less(stock, day);
+                    foreach (var day in (importedThisWeek ?? thisWeek)?.Days ?? [])
+                        if (!setLater.ContainsKey(day.Cycle))
+                            stock = Less(stock, DayMaterials(day, workshops));
+                    nextWeek = SolveWithStock(nextInput, stock, forNextWeek: true);
+                }
+                plans = new Plans(run, thisWeek, nextWeek);
+                if (run == generation)
+                    Error = null;
             }
             catch (Exception e)
             {
-                Error = e.Message;
+                if (run == generation)
+                    Error = e.Message;
                 Plugin.Log.Error(e, "Workshop solver failed");
             }
         });
+    }
+
+    private static int HourOf(DateTime now) => (int)(now - IslandTime.DayStart(now)).TotalHours;
+
+    private static bool IsSet(SeasonLog season, int cycle) =>
+        season.Agenda.TryGetValue(cycle, out var shops) && shops.Any(s => s.Count > 0);
+
+    /// <summary>Materials for the crafts set on a cycle of this week that start after <paramref name="afterHour"/>.</summary>
+    private Dictionary<uint, int> AgendaMaterials(SeasonLog season, int cycle, int afterHour)
+    {
+        var totals = new Dictionary<uint, int>();
+        if (season.Agenda.TryGetValue(cycle, out var shops))
+            foreach (var craft in shops.SelectMany(s => s).Where(c => c.StartHour > afterHour))
+                AddMaterials(totals, craft.CraftId);
+        return totals;
+    }
+
+    private Dictionary<uint, int> DayMaterials(DayPlan day, int workshops)
+    {
+        var totals = new Dictionary<uint, int>();
+        if (!day.Rest)
+            for (var i = 0; i < workshops; i++)
+                foreach (var id in SquawkbotImport.ScheduleFor(day.Main, day.Fourth, i, workshops))
+                    AddMaterials(totals, id);
+        return totals;
+    }
+
+    private void AddMaterials(Dictionary<uint, int> totals, uint craftId)
+    {
+        if (plugin.Data.Crafts.TryGetValue(craftId, out var craft))
+            foreach (var m in craft.Materials)
+                totals[m.PouchId] = totals.GetValueOrDefault(m.PouchId) + m.Amount;
+    }
+
+    /// <summary>Stock minus some materials, never below zero (null stays null: stock isn't being limited).</summary>
+    private static Dictionary<uint, int>? Less(Dictionary<uint, int>? stock, Dictionary<uint, int> used)
+    {
+        if (stock == null || used.Count == 0)
+            return stock;
+        var left = new Dictionary<uint, int>(stock);
+        foreach (var (id, amount) in used)
+            left[id] = Math.Max(0, left.GetValueOrDefault(id) - amount);
+        return left;
     }
 
     /// <summary>Turns an imported Squawkbot week into a plan for the days from <paramref name="firstCycle"/> on.</summary>
@@ -85,12 +167,24 @@ public sealed class Planner
 
         var island = ch.Island;
         var workshops = island.ActiveWorkshopTiers.Length;
+        var popularity = island.PopularityAt(DateTime.UtcNow);
+
+        // A saved plan can outlive a game update; leave out crafts the game no longer has.
+        var unknown = false;
+        List<uint> Known(List<uint> ids)
+        {
+            var known = ids.Where(plugin.Data.Crafts.ContainsKey).ToList();
+            unknown |= known.Count != ids.Count;
+            return known;
+        }
+
         var plan = new WeekPlan
         {
             ForNextWeek = nextWeek,
+            WeekStart = weekStart,
             Imported = true,
             CreatedUtc = week.ImportedUtc,
-            PopularityRow = nextWeek ? island.NextPopularity : island.CurrentPopularity,
+            PopularityRow = nextWeek ? popularity.Next : popularity.This,
             Source = $"Squawkbot season {week.Season}" + (week.Rank is { } r ? $" (rank {r})" : ""),
         };
 
@@ -100,8 +194,8 @@ public sealed class Planner
             {
                 Cycle = d.Cycle,
                 Rest = d.Rest,
-                Main = d.Main,
-                Fourth = workshops >= 4 ? d.Fourth : null,
+                Main = Known(d.Main),
+                Fourth = workshops >= 4 && d.Fourth != null ? Known(d.Fourth) : null,
                 MainCount = workshops >= 4 && d.Fourth != null ? 3 : workshops,
                 Value = d.Value ?? 0,
                 Certainty = 1,
@@ -116,6 +210,8 @@ public sealed class Planner
                         plan.Materials[m.PouchId] = plan.Materials.GetValueOrDefault(m.PouchId) + m.Amount;
         }
 
+        if (unknown)
+            plan.Notes.Add("Some crafts in this post aren't in the game data any more and were left out. Import a newer post.");
         plan.Notes.Add("Values are Squawkbot's estimates (with groove where given).");
         var locked = plan.Days.SelectMany(d => d.Main.Concat(d.Fourth ?? []))
             .Distinct().Where(id => plugin.Data.Crafts[id].LevelReq > island.Rank).ToList();
@@ -138,10 +234,13 @@ public sealed class Planner
         var island = ch.Island;
         var today = IslandTime.CycleNumber(now);
         var first = today + 1; // today's agenda is already running
-        if (first > 7 || island.CurrentPopularity < 0)
+        var popularity = island.PopularityAt(now).This;
+        if (first > 7 || popularity < 0)
             return null;
 
-        // Rest days already taken. Cycle 1 counts as rested unless we saw crafts on it.
+        // Rest days still to come: from the game once the agenda has been seen. Otherwise count the ones
+        // already taken (cycle 1 counts as rested unless we saw crafts on it).
+        var ahead = GameRests(ch, IslandTime.WeekStart(now))?.Where(c => c >= first).ToHashSet();
         var restsTaken = Enumerable.Range(1, today)
             .Count(c => season.RestCycles.Contains(c) || (c == 1 && !season.Agenda.ContainsKey(1)));
 
@@ -173,23 +272,33 @@ public sealed class Planner
         }
 
         // Groove: current value plus efficient crafts still to start today.
-        var hourNow = (int)(now - IslandTime.DayStart(now)).TotalHours;
+        var hourNow = HourOf(now);
         var groove = island.Groove;
         if (season.Agenda.TryGetValue(today, out var todayShops))
             groove += todayShops.Sum(s => s.Count(a => a.Efficient && a.StartHour > hourNow));
 
-        return Input(ch, island.CurrentPopularity, first, Math.Max(0, 2 - restsTaken), groove, candidates, soldBefore);
+        return Input(ch, IslandTime.WeekStart(now), popularity, first, ahead?.Count ?? Math.Max(0, 2 - restsTaken), ahead,
+            groove, candidates, soldBefore);
     }
 
-    private SolverInput? BuildNextWeek(CharacterState ch)
+    private SolverInput? BuildNextWeek(CharacterState ch, DateTime now)
     {
-        var island = ch.Island;
-        if (island.NextPopularity < 0)
+        var popularity = ch.Island.PopularityAt(now).Next;
+        if (popularity < 0)
             return null;
-        return Input(ch, island.NextPopularity, 1, 2, 0, new(), new());
+        var week = IslandTime.NextWeekStart(now);
+        var game = GameRests(ch, week);
+        return Input(ch, week, popularity, 1, game?.Count ?? 2, game, 0, new(), new());
     }
 
-    private SolverInput Input(CharacterState ch, int popularity, int first, int rests, int groove,
+    /// <summary>Cycles (1-7) set as rest days in game for a week, or null if that hasn't been seen.</summary>
+    private static HashSet<int>? GameRests(CharacterState ch, DateTime weekStart)
+    {
+        var cycles = ch.GameRestDays.Select(d => (int)(d - weekStart).TotalDays + 1).Where(c => c is >= 1 and <= 7).ToHashSet();
+        return cycles.Count > 0 ? cycles : null;
+    }
+
+    private SolverInput Input(CharacterState ch, DateTime weekStart, int popularity, int first, int rests, HashSet<int>? gameRests, int groove,
                               Dictionary<uint, List<int>> candidates, Dictionary<uint, int> sold)
     {
         var island = ch.Island;
@@ -204,6 +313,8 @@ public sealed class Planner
             PopularityRow = popularity,
             FirstCycle = first,
             RestsRemaining = rests,
+            FixedRests = plugin.Config.FollowGameRestDays && gameRests != null ? gameRests : new(),
+            WeekStart = weekStart,
             Candidates = candidates,
             SoldBefore = sold,
             Stock = plugin.Config.LimitPlansToStock && island.StockSeenUtc != default
@@ -213,7 +324,7 @@ public sealed class Planner
     }
 
     /// <summary>Re-plans without crafts whose materials run out, until the plan fits the storehouse.</summary>
-    private WeekPlan SolveWithStock(SolverInput input, bool forNextWeek)
+    private WeekPlan SolveWithStock(SolverInput input, Dictionary<uint, int>? stock, bool forNextWeek)
     {
         var excluded = new HashSet<uint>(input.Excluded);
         var notes = new List<string>();
@@ -225,34 +336,48 @@ public sealed class Planner
                 Data = input.Data, Rank = input.Rank, WorkshopTiers = input.WorkshopTiers,
                 GrooveStart = input.GrooveStart, GrooveCap = input.GrooveCap, PopularityRow = input.PopularityRow,
                 FirstCycle = input.FirstCycle, RestsRemaining = input.RestsRemaining, Candidates = input.Candidates,
-                SoldBefore = input.SoldBefore, Stock = input.Stock, Excluded = excluded,
+                SoldBefore = input.SoldBefore, Stock = stock, Excluded = excluded,
+                FixedRests = input.FixedRests, WeekStart = input.WeekStart,
             };
             plan = new Solver(current).Plan(forNextWeek);
-            if (input.Stock == null || attempt >= 12)
+            if (stock == null)
                 break;
 
-            var shortage = plan.Materials
-                .Select(m => (Id: m.Key, Short: m.Value - input.Stock.GetValueOrDefault(m.Key)))
+            var shortages = plan.Materials
+                .Select(m => (Id: m.Key, Short: m.Value - stock.GetValueOrDefault(m.Key)))
                 .Where(m => m.Short > 0)
                 .OrderByDescending(m => m.Short)
-                .FirstOrDefault();
-            if (shortage.Short <= 0)
+                .ToList();
+            if (shortages.Count == 0)
                 break;
 
-            // Drop the planned craft that uses the most of the short material.
-            var usage = new Dictionary<uint, int>();
-            foreach (var day in plan.Days.Where(d => !d.Rest))
+            if (attempt >= 12)
             {
-                foreach (var id in day.Main)
-                    usage[id] = usage.GetValueOrDefault(id) + Uses(id, shortage.Id) * day.MainCount;
-                foreach (var id in day.Fourth ?? [])
-                    usage[id] = usage.GetValueOrDefault(id) + Uses(id, shortage.Id);
-            }
-            var drop = usage.Where(u => u.Value > 0).OrderByDescending(u => u.Value).Select(u => u.Key).FirstOrDefault();
-            if (drop == 0)
+                notes.Add("This plan still needs more than the storehouse has: " +
+                          string.Join(", ", shortages.Select(m => $"{m.Short} more {plugin.Data.Pouch(m.Id)}")) + ".");
                 break;
-            excluded.Add(drop);
-            notes.Add($"Left out {plugin.Data.Crafts[drop].Name}: short {shortage.Short} {plugin.Data.Pouch(shortage.Id)}.");
+            }
+
+            // For each short material, drop the planned craft that uses the most of it. If a craft dropped
+            // in this round already uses it, re-plan first to see whether that was enough.
+            var dropped = new HashSet<uint>();
+            foreach (var shortage in shortages)
+            {
+                var usage = new Dictionary<uint, int>();
+                foreach (var day in plan.Days.Where(d => !d.Rest))
+                {
+                    foreach (var id in day.Main)
+                        usage[id] = usage.GetValueOrDefault(id) + Uses(id, shortage.Id) * day.MainCount;
+                    foreach (var id in day.Fourth ?? [])
+                        usage[id] = usage.GetValueOrDefault(id) + Uses(id, shortage.Id);
+                }
+                if (usage.Any(u => u.Value > 0 && dropped.Contains(u.Key)))
+                    continue;
+                var drop = usage.Where(u => u.Value > 0).OrderByDescending(u => u.Value).First().Key;
+                dropped.Add(drop);
+                notes.Add($"Left out {plugin.Data.Crafts[drop].Name}: short {shortage.Short} {plugin.Data.Pouch(shortage.Id)}.");
+            }
+            excluded.UnionWith(dropped);
         }
 
         plan.Notes.AddRange(notes);

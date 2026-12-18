@@ -118,7 +118,7 @@ public sealed class ReminderWindow : ThemedWindow
             // Make the whole row clickable.
             var min = ImGui.GetItemRectMin() with { X = ImGui.GetWindowPos().X };
             var max = ImGui.GetItemRectMax() with { X = ImGui.GetWindowPos().X + ImGui.GetWindowWidth() };
-            if (ImGui.IsMouseHoveringRect(min, max))
+            if (ImGui.IsWindowHovered() && ImGui.IsMouseHoveringRect(min, max))
             {
                 ImGui.SetTooltip(plugin.Explain(ch, chore, now) + "\n\nLeft-click: open checklist\nRight-click: mark done");
                 if (ImGui.IsMouseClicked(ImGuiMouseButton.Left))
@@ -143,7 +143,7 @@ public sealed class ReminderWindow : ThemedWindow
 
             var min = ImGui.GetItemRectMin() with { X = ImGui.GetWindowPos().X };
             var max = ImGui.GetItemRectMax() with { X = ImGui.GetWindowPos().X + ImGui.GetWindowWidth() };
-            if (ImGui.IsMouseHoveringRect(min, max))
+            if (ImGui.IsWindowHovered() && ImGui.IsMouseHoveringRect(min, max))
             {
                 ImGui.SetTooltip(tooltip + Environment.NewLine + Environment.NewLine + "Left-click: open Island Mammet");
                 if (ImGui.IsMouseClicked(ImGuiMouseButton.Left))

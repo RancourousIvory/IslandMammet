@@ -1,9 +1,9 @@
 {
   "Author": "RancourousIvory",
   "Name": "Island Mammet",
-  "Punchline": "Reminds you to do your Island Sanctuary dailies.",
-  "Description": "Tracks the island pasture (leavings collected, animals under care), cropland (produce collected, plots under care), granary expeditions (collected and next one set) and the workshop agenda (next week's rotation set). Reminds you on login and when you enter the island until each is done for the current island day.",
+  "Punchline": "Island Sanctuary reminders, workshop planner and rank-up list.",
+  "Description": "Tracks the island pasture (leavings collected, animals under care), cropland (produce collected, plots under care), granary expeditions (collected and next one set) and the workshop agenda (next week's rotation set). Reminds you on login and when you enter the island until each is done for the current island day.\n\nPlans the workshop agenda for this week and next from the game's own popularity and supply data, or from an imported Squawkbot post, and lists the materials each plan needs. The rank-up list shows upgrades, buildings, landmarks and tools with storehouse counts and an estimated rank-up time.\n\nOptional and off by default: it can fill empty agenda days from the plan when you click. That sends scheduling requests to the game server; everything else only reads.",
   "ApplicableVersion": "any",
   "RepoUrl": "https://github.com/RancourousIvory/IslandMammet",
-  "Tags": ["island", "sanctuary", "reminder", "daily"]
+  "Tags": ["island", "sanctuary", "reminder", "daily", "workshop", "planner"]
 }

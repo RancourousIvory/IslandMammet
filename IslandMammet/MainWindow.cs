@@ -87,7 +87,9 @@ public sealed class MainWindow : ThemedWindow
 
         ImGui.Separator();
         if (ImGui.Button("Scan agenda (this week + next)"))
-            scanMessage = plugin.Tracker.StartScan() ? null : "Open the workshop agenda (on the island) first.";
+            scanMessage = plugin.Tracker.StartScan() ? null
+                : plugin.AgendaWriter.Busy ? "Wait until the agenda has been set."
+                : "Open the workshop agenda (on the island) first.";
         if (ImGui.IsItemHovered())
             ImGui.SetTooltip("Open the workshop agenda on the island first, then click. Pages the agenda through all 14 cycles so the plugin can record what's scheduled.");
 
@@ -184,8 +186,11 @@ public sealed class MainWindow : ThemedWindow
         var plan = showNextWeek ? planner.NextWeek : planner.ThisWeek;
         if (plan == null)
         {
-            ImGui.TextWrapped(showNextWeek
-                ? "No plan yet."
+            var popularity = ch.Island.PopularityAt(now);
+            ImGui.TextWrapped(planner.Busy ? "Planning…"
+                : (showNextWeek ? popularity.Next : popularity.This) < 0 && (showNextWeek || today < 7)
+                    ? "Popularity for this week isn't known yet: open the agenda's supply & demand view on the island."
+                : showNextWeek ? "No plan yet."
                 : "Nothing left to plan this week (today's agenda is already running). See next week.");
             return;
         }
@@ -218,11 +223,11 @@ public sealed class MainWindow : ThemedWindow
             ImGui.SameLine();
             ImGui.TextColored(Grey, $"~{day.Value:N0} cowries · {certainty}");
 
-            if (plugin.Config.AllowAgendaWrites && AgendaWriter.AgendaOpen && !plugin.AgendaWriter.Busy)
+            if (plugin.Config.AllowAgendaWrites && AgendaWriter.AgendaOpen && !plugin.AgendaWriter.Busy && !plugin.Tracker.IsScanning)
             {
                 ImGui.SameLine();
                 if (ImGui.SmallButton("Set in agenda"))
-                    plugin.AgendaWriter.Start([day], plan.ForNextWeek, ch.Island.ActiveWorkshopTiers.Length);
+                    plugin.AgendaWriter.Start(plan, [day], ch);
             }
 
             if (!plan.ForNextWeek)
@@ -355,6 +360,10 @@ public sealed class MainWindow : ThemedWindow
             if (ImGui.SmallButton("Stop"))
                 writer.Cancel();
         }
+        else if (plugin.Tracker.IsScanning)
+        {
+            ImGui.TextColored(Grey, "Scanning the agenda…");
+        }
         else if (!AgendaWriter.AgendaOpen)
         {
             ImGui.TextColored(Grey, "Open the workshop agenda on the island to set this plan in game.");
@@ -362,7 +371,7 @@ public sealed class MainWindow : ThemedWindow
         else
         {
             if (ImGui.Button(plan.ForNextWeek ? "Set next week in agenda" : "Set remaining days in agenda"))
-                writer.Start(plan.Days, plan.ForNextWeek, ch.Island.ActiveWorkshopTiers.Length);
+                writer.Start(plan, plan.Days, ch);
             if (ImGui.IsItemHovered())
                 ImGui.SetTooltip("Fills every empty planned day. Days that already have crafts, or are rest days in game, are skipped.");
             if (plan.ForNextWeek)
@@ -370,7 +379,7 @@ public sealed class MainWindow : ThemedWindow
         }
 
         foreach (var line in writer.Log)
-            ImGui.TextColored(line.Contains("set.") ? Green : Amber, line);
+            ImGui.TextColored(line.EndsWith(": set.") ? Green : Amber, line);
     }
 
     private void DrawExclusions()
@@ -661,12 +670,16 @@ public sealed class MainWindow : ThemedWindow
         if (ImGui.SliderInt("Remind about next week from cycle", ref from, 1, 7))
         {
             c.NextWeekReminderFromCycle = from;
-            changed = true;
+            plugin.ClearCaches();
         }
+        changed |= ImGui.IsItemDeactivatedAfterEdit(); // save once, when the slider is let go
 
         ImGui.Spacing();
         ImGui.TextUnformatted("Workshop plan");
         changed |= Check("Only plan crafts the storehouse has materials for", c.LimitPlansToStock, v => c.LimitPlansToStock = v);
+        changed |= Check("Plan around the rest days set in game", c.FollowGameRestDays, v => c.FollowGameRestDays = v);
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Off: Island Mammet rests on the days it thinks are weakest, and you change the rest days in game to match.");
         changed |= Check("Let Island Mammet fill the agenda (adds \"Set in agenda\" buttons)", c.AllowAgendaWrites, v => c.AllowAgendaWrites = v);
         if (c.AllowAgendaWrites)
         {
@@ -689,6 +702,12 @@ public sealed class MainWindow : ThemedWindow
         changed |= Check("Lock widget position", c.NeededWidgetLocked, v => c.NeededWidgetLocked = v);
 
         ImGui.Spacing();
+        ImGui.TextUnformatted("Workshop materials widget");
+        changed |= Check("Show the Workshop materials widget", c.ShowPlanMaterialsWidget, v => c.ShowPlanMaterialsWidget = v);
+        changed |= Check("Only on the island##planmats", c.PlanMaterialsOnlyOnIsland, v => c.PlanMaterialsOnlyOnIsland = v);
+        changed |= Check("Lock widget position##planmats", c.PlanMaterialsWidgetLocked, v => c.PlanMaterialsWidgetLocked = v);
+
+        ImGui.Spacing();
         ImGui.TextUnformatted("Reminder window");
         changed |= Check("Show reminder window", c.ShowOverlay, v => c.ShowOverlay = v);
         changed |= Check("Only while chores are open", c.OverlayOnlyWhenOpen, v => c.OverlayOnlyWhenOpen = v);
@@ -702,10 +721,8 @@ public sealed class MainWindow : ThemedWindow
         var opacity = c.OverlayOpacity;
         ImGui.SetNextItemWidth(150);
         if (ImGui.SliderFloat("Background opacity", ref opacity, 0f, 1f))
-        {
             c.OverlayOpacity = opacity;
-            changed = true;
-        }
+        changed |= ImGui.IsItemDeactivatedAfterEdit();
         changed |= Check("Hide in duties", c.HideInDuty, v => c.HideInDuty = v);
         changed |= Check("Hide in combat", c.HideInCombat, v => c.HideInCombat = v);
         changed |= Check("Hide in cutscenes", c.HideInCutscene, v => c.HideInCutscene = v);
@@ -731,7 +748,10 @@ public sealed class MainWindow : ThemedWindow
         }
 
         if (changed)
+        {
             c.Save();
+            plugin.ClearCaches();
+        }
     }
 
     private static bool Check(string label, bool value, Action<bool> set)

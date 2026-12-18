@@ -90,10 +90,13 @@ public sealed unsafe class AgendaWidget : ThemedWindow
         }
         else
         {
-            if (ImGui.Button("Scan both weeks"))
-                tracker.StartScan();
-            if (ImGui.IsItemHovered())
-                ImGui.SetTooltip("Pages through all 14 days of the agenda so Island Mammet can record what's scheduled.");
+            if (!plugin.AgendaWriter.Busy)
+            {
+                if (ImGui.Button("Scan both weeks"))
+                    tracker.StartScan();
+                if (ImGui.IsItemHovered())
+                    ImGui.SetTooltip("Pages through all 14 days of the agenda so Island Mammet can record what's scheduled.");
+            }
             if (tracker.ScanSkipped.Count > 0)
                 ImGui.TextColored(Red, $"Couldn't load day(s) {string.Join(", ", tracker.ScanSkipped.Select(c => c < 7 ? $"C{c + 1}" : $"next C{c - 6}"))}.");
         }
@@ -122,7 +125,6 @@ public sealed unsafe class AgendaWidget : ThemedWindow
             return;
 
         var writer = plugin.AgendaWriter;
-        var workshops = ch.Island.ActiveWorkshopTiers.Length;
         if (writer.Busy)
         {
             ImGui.TextColored(Amber, "Setting agenda…");
@@ -133,13 +135,13 @@ public sealed unsafe class AgendaWidget : ThemedWindow
         else if (!tracker.IsScanning)
         {
             if (plugin.Planner.ThisWeek is { Days.Count: > 0 } thisWeek && ImGui.Button("Fill this week from plan"))
-                writer.Start(thisWeek.Days, false, workshops);
+                writer.Start(thisWeek, thisWeek.Days, ch);
             if (plugin.Planner.NextWeek is { } next && ImGui.Button("Fill next week from plan"))
-                writer.Start(next.Days, true, workshops);
+                writer.Start(next, next.Days, ch);
         }
 
         foreach (var line in writer.Log.TakeLast(4))
-            ImGui.TextColored(line.EndsWith("set.") ? Green : Amber, line);
+            ImGui.TextColored(line.EndsWith(": set.") ? Green : Amber, line);
     }
 
     private static AtkUnitBase* AgendaAddonPtr() =>

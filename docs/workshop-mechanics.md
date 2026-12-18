@@ -23,7 +23,7 @@ if efficient: final × 2 (and it counts as 2 items sold for supply)
 
 | Factor | Values | Game sheet |
 |---|---|---|
-| Workshop tier I–IV | 1.0 / 1.1 / 1.2 / 1.3 | MJICraftworksRankRatio |
+| Workshop tier I–V | 1.0 / 1.1 / 1.2 / 1.3 / 1.4 | MJICraftworksRankRatio |
 | Supply | Nonexistent 1.6, Insufficient 1.3, Sufficient 1.0, Surplus 0.8, Overflowing 0.6 | MJICraftworksSupplyDefine |
 | Popularity | Very High 1.4, High 1.2, Average 1.0, Low 0.8 | MJICraftworksPopularity → PopularityType |
 
