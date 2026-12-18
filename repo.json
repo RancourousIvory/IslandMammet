@@ -3,28 +3,30 @@
     "Author": "RancourousIvory",
     "Name": "Island Mammet",
     "InternalName": "IslandMammet",
-    "AssemblyVersion": "0.1.0.0",
-    "Description": "Tracks the island pasture (leavings collected, animals under care), cropland (produce collected, plots under care), granary expeditions (collected and next one set) and the workshop agenda (next week's rotation set). Reminds you on login and when you enter the island until each is done for the current island day.",
+    "AssemblyVersion": "0.1.1.0",
+    "Description": "Tracks the island pasture (leavings collected, animals under care), cropland (produce collected, plots under care), granary expeditions (collected and next one set) and the workshop agenda (next week's rotation set). Reminds you on login and when you enter the island until each is done for the current island day.\n\nPlans the workshop agenda for this week and next from the game's own popularity and supply data, or from an imported Squawkbot post, and lists the materials each plan needs. The rank-up list shows upgrades, buildings, landmarks and tools with storehouse counts and an estimated rank-up time.\n\nOptional and off by default: it can fill empty agenda days from the plan when you click. That sends scheduling requests to the game server; everything else only reads.",
     "ApplicableVersion": "any",
     "RepoUrl": "https://github.com/RancourousIvory/IslandMammet",
     "Tags": [
       "island",
       "sanctuary",
       "reminder",
-      "daily"
+      "daily",
+      "workshop",
+      "planner"
     ],
     "DalamudApiLevel": 15,
     "LoadRequiredState": 0,
     "LoadSync": false,
     "CanUnloadAsync": false,
     "LoadPriority": 0,
-    "Punchline": "Reminds you to do your Island Sanctuary dailies.",
+    "Punchline": "Island Sanctuary reminders, workshop planner and rank-up list.",
     "AcceptsFeedback": true,
-    "DownloadLinkInstall": "https://github.com/RancourousIvory/IslandMammet/releases/download/v0.1.0.0/latest.zip",
-    "DownloadLinkUpdate": "https://github.com/RancourousIvory/IslandMammet/releases/download/v0.1.0.0/latest.zip",
-    "DownloadLinkTesting": "https://github.com/RancourousIvory/IslandMammet/releases/download/v0.1.0.0/latest.zip",
+    "DownloadLinkInstall": "https://github.com/RancourousIvory/IslandMammet/releases/download/v0.1.1.0/latest.zip",
+    "DownloadLinkUpdate": "https://github.com/RancourousIvory/IslandMammet/releases/download/v0.1.1.0/latest.zip",
+    "DownloadLinkTesting": "https://github.com/RancourousIvory/IslandMammet/releases/download/v0.1.1.0/latest.zip",
     "IsHide": false,
     "IsTestingExclusive": false,
-    "LastUpdate": 1797554173
+    "LastUpdate": 1797606430
   }
 ]
