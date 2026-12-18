@@ -1,0 +1,30 @@
+[
+  {
+    "Author": "RancourousIvory",
+    "Name": "Island Mammet",
+    "InternalName": "IslandMammet",
+    "AssemblyVersion": "0.1.0.0",
+    "Description": "Tracks the island pasture (leavings collected, animals under care), cropland (produce collected, plots under care), granary expeditions (collected and next one set) and the workshop agenda (next week's rotation set). Reminds you on login and when you enter the island until each is done for the current island day.",
+    "ApplicableVersion": "any",
+    "RepoUrl": "https://github.com/RancourousIvory/IslandMammet",
+    "Tags": [
+      "island",
+      "sanctuary",
+      "reminder",
+      "daily"
+    ],
+    "DalamudApiLevel": 15,
+    "LoadRequiredState": 0,
+    "LoadSync": false,
+    "CanUnloadAsync": false,
+    "LoadPriority": 0,
+    "Punchline": "Reminds you to do your Island Sanctuary dailies.",
+    "AcceptsFeedback": true,
+    "DownloadLinkInstall": "https://github.com/RancourousIvory/IslandMammet/releases/download/v0.1.0.0/latest.zip",
+    "DownloadLinkUpdate": "https://github.com/RancourousIvory/IslandMammet/releases/download/v0.1.0.0/latest.zip",
+    "DownloadLinkTesting": "https://github.com/RancourousIvory/IslandMammet/releases/download/v0.1.0.0/latest.zip",
+    "IsHide": false,
+    "IsTestingExclusive": false,
+    "LastUpdate": 1797554173
+  }
+]
