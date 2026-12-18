@@ -1,8 +1,5 @@
 # Island Mammet
 
-> [!NOTE]
-> **AI disclosure:** This plugin was created with the use of AI (Anthropic's Claude).
-
 A Dalamud plugin (API 15) for Island Sanctuary: daily chore reminders, a built-in workshop planner, and a rank-up todo list.
 
 The checklist window (`/island`) has four tabs: **Chores**, **Workshop plan**, **Rank up**, **Settings**.
