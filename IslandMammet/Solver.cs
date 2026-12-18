@@ -1,0 +1,348 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace IslandMammet;
+
+public sealed class SolverInput
+{
+    public required IslandData Data { get; init; }
+    public int Rank { get; init; }
+
+    /// <summary>Tier (1-5) of each built workshop.</summary>
+    public required int[] WorkshopTiers { get; init; }
+    public int GrooveStart { get; init; }
+    public int GrooveCap { get; init; }
+    public int PopularityRow { get; init; }
+
+    /// <summary>First cycle (1-7) to plan.</summary>
+    public int FirstCycle { get; init; }
+
+    /// <summary>Rest days still to take from <see cref="FirstCycle"/> on.</summary>
+    public int RestsRemaining { get; init; }
+
+    /// <summary>Craft → paths still possible. Missing = all 12.</summary>
+    public Dictionary<uint, List<int>> Candidates { get; init; } = new();
+
+    /// <summary>Craft → already sold this season before <see cref="FirstCycle"/>.</summary>
+    public Dictionary<uint, int> SoldBefore { get; init; } = new();
+
+    /// <summary>Storehouse stock, or null to ignore materials.</summary>
+    public Dictionary<uint, int>? Stock { get; init; }
+
+    public HashSet<uint> Excluded { get; init; } = new();
+}
+
+public sealed class DayPlan
+{
+    public int Cycle { get; init; }
+    public bool Rest { get; set; }
+
+    /// <summary>Schedule for the first workshops (all of them if <see cref="Fourth"/> is null).</summary>
+    public List<uint> Main { get; set; } = new();
+
+    /// <summary>Different schedule for the last workshop, or null.</summary>
+    public List<uint>? Fourth { get; set; }
+    public int MainCount { get; set; }
+    public double Value { get; set; }
+
+    /// <summary>Share of the day's value whose supply tier is already certain (0-1).</summary>
+    public double Certainty { get; set; }
+}
+
+public sealed class WeekPlan
+{
+    public List<DayPlan> Days { get; } = new();
+    public double Total => Days.Sum(d => d.Value);
+    public Dictionary<uint, int> Materials { get; } = new();
+    public List<string> Notes { get; } = new();
+    public DateTime CreatedUtc { get; init; } = DateTime.UtcNow;
+    public int PopularityRow { get; init; }
+    public bool ForNextWeek { get; init; }
+
+    /// <summary>"Island Mammet" for solver plans, or a description of the imported post.</summary>
+    public string Source { get; init; } = "Island Mammet";
+    public bool Imported { get; init; }
+}
+
+/// <summary>
+/// Plans workshop agendas to maximise cowries. Every plan fills all 24 hours (workshop XP is a flat
+/// 70/hour, so a full day is the only thing that matters for rank). Values use the game's formula;
+/// unknown supply paths are averaged over the paths still possible.
+/// </summary>
+public sealed class Solver
+{
+    private const int TopPerState = 24;
+    private const int TopSequences = 40;
+
+    private readonly SolverInput input;
+    private readonly List<CraftInfo> crafts;
+
+    public Solver(SolverInput input)
+    {
+        this.input = input;
+        crafts = input.Data.Crafts.Values
+            .Where(c => c.LevelReq <= input.Rank && c.Hours > 0 && !input.Excluded.Contains(c.Id))
+            .ToList();
+    }
+
+    public WeekPlan Plan(bool forNextWeek)
+    {
+        var plan = new WeekPlan { PopularityRow = input.PopularityRow, ForNextWeek = forNextWeek };
+        if (input.WorkshopTiers.Length == 0 || crafts.Count == 0)
+        {
+            plan.Notes.Add("No workshops built or no crafts unlocked yet.");
+            return plan;
+        }
+
+        var cycles = Enumerable.Range(input.FirstCycle, 8 - input.FirstCycle).ToList();
+        var rests = new HashSet<int>();
+        var restsLeft = input.RestsRemaining;
+        if (input.FirstCycle == 1 && restsLeft > 0)
+        {
+            rests.Add(1); // cycle 1 is always worth resting: nothing has peaked yet
+            restsLeft--;
+        }
+
+        // Pass 1: plan every day, then rest on the weakest remaining days.
+        var first = PlanDays(cycles, rests);
+        foreach (var d in first.Where(d => !d.Rest).OrderBy(d => d.Value).Take(restsLeft))
+            rests.Add(d.Cycle);
+
+        // Pass 2 with the rest days fixed.
+        plan.Days.AddRange(PlanDays(cycles, rests));
+
+        foreach (var day in plan.Days.Where(d => !d.Rest))
+        {
+            AddMaterials(plan.Materials, day.Main, day.MainCount);
+            if (day.Fourth != null)
+                AddMaterials(plan.Materials, day.Fourth, 1);
+        }
+        return plan;
+    }
+
+    /// <summary>Scores a given set of days (e.g. someone else's schedule) with this solver's model.</summary>
+    public List<(int Cycle, double Value, double Certain)> Score(IEnumerable<DayPlan> days)
+    {
+        var sold = new Dictionary<uint, int>(input.SoldBefore);
+        var groove = input.GrooveStart;
+        var result = new List<(int, double, double)>();
+        foreach (var day in days.OrderBy(d => d.Cycle))
+        {
+            if (day.Rest)
+                continue;
+            var r = Simulate(day.Cycle, day, groove, sold, apply: true);
+            groove = r.GrooveEnd;
+            result.Add((day.Cycle, r.Value, r.CertainValue));
+        }
+        return result;
+    }
+
+    private List<DayPlan> PlanDays(List<int> cycles, HashSet<int> rests)
+    {
+        var sold = new Dictionary<uint, int>(input.SoldBefore);
+        var groove = input.GrooveStart;
+        var days = new List<DayPlan>();
+
+        foreach (var cycle in cycles)
+        {
+            if (rests.Contains(cycle))
+            {
+                days.Add(new DayPlan { Cycle = cycle, Rest = true });
+                continue;
+            }
+
+            var day = BestDay(cycle, groove, sold);
+            var result = Simulate(cycle, day, groove, sold, apply: true);
+            groove = result.GrooveEnd;
+            days.Add(day);
+        }
+        return days;
+    }
+
+    // ------------------------------------------------------------- one day
+
+    private DayPlan BestDay(int cycle, int groove, Dictionary<uint, int> sold)
+    {
+        var sequences = CandidateSequences(cycle, groove, sold);
+        var n = input.WorkshopTiers.Length;
+        var best = new DayPlan { Cycle = cycle, Value = double.MinValue };
+
+        foreach (var main in sequences)
+        {
+            if (n < 4)
+            {
+                var d = new DayPlan { Cycle = cycle, Main = main, MainCount = n };
+                Score(d);
+                continue;
+            }
+
+            foreach (var fourth in sequences)
+            {
+                var d = new DayPlan
+                {
+                    Cycle = cycle,
+                    Main = main,
+                    MainCount = 3,
+                    Fourth = fourth.SequenceEqual(main) ? null : fourth,
+                };
+                if (d.Fourth == null) d.MainCount = 4;
+                Score(d);
+            }
+        }
+        return best;
+
+        void Score(DayPlan d)
+        {
+            var r = Simulate(cycle, d, groove, sold, apply: false);
+            if (r.Value <= best.Value)
+                return;
+            d.Value = r.Value;
+            d.Certainty = r.Value > 0 ? r.CertainValue / r.Value : 0;
+            best = d;
+        }
+    }
+
+    /// <summary>
+    /// Top full-day (24h) craft sequences by approximate value, found with a DP over (hours used, last craft).
+    /// Ignores same-day supply changes and groove growth; the exact simulation re-scores them.
+    /// </summary>
+    private List<List<uint>> CandidateSequences(int cycle, int groove, Dictionary<uint, int> sold)
+    {
+        var tier = input.WorkshopTiers.Max();
+        var unit = crafts.ToDictionary(c => c.Id, c => ExpectedValue(c, cycle, tier, groove, Sold(sold, c.Id)).Value);
+
+        // states[hours][craft] = best partial sequences ending with that craft at that hour
+        var states = new Dictionary<uint, List<(double V, List<uint> Seq)>>[25];
+        for (var h = 0; h <= 24; h++)
+            states[h] = new();
+
+        foreach (var c in crafts)
+            if (c.Hours <= 24)
+                Push(states[c.Hours], c.Id, (unit[c.Id], [c.Id]));
+
+        for (var h = 1; h < 24; h++)
+        {
+            foreach (var (lastId, list) in states[h])
+            {
+                var last = input.Data.Crafts[lastId];
+                foreach (var next in crafts)
+                {
+                    var end = h + next.Hours;
+                    if (end > 24 || next.Id == lastId)
+                        continue;
+                    var efficient = next.SharesTheme(last);
+                    var add = unit[next.Id] * (efficient ? 2 : 1);
+                    foreach (var (v, seq) in list)
+                        Push(states[end], next.Id, (v + add, [.. seq, next.Id]));
+                }
+            }
+        }
+
+        return states[24].Values.SelectMany(l => l)
+            .OrderByDescending(x => x.V)
+            .Select(x => x.Seq)
+            .Take(TopSequences)
+            .ToList();
+
+        static void Push(Dictionary<uint, List<(double, List<uint>)>> bucket, uint key, (double V, List<uint> Seq) item)
+        {
+            if (!bucket.TryGetValue(key, out var list))
+                bucket[key] = list = new();
+            list.Add(item);
+            if (list.Count > TopPerState * 2)
+            {
+                list.Sort((a, b) => b.Item1.CompareTo(a.Item1));
+                list.RemoveRange(TopPerState, list.Count - TopPerState);
+            }
+        }
+    }
+
+    private readonly record struct SimResult(double Value, double CertainValue, int GrooveEnd);
+
+    /// <summary>Hour-by-hour value of a day, following the game's rules for groove and supply.</summary>
+    private SimResult Simulate(int cycle, DayPlan day, int groove, Dictionary<uint, int> sold, bool apply)
+    {
+        var shops = new List<(int Tier, List<uint> Seq)>();
+        for (var i = 0; i < input.WorkshopTiers.Length; i++)
+        {
+            var seq = day.Fourth != null && i == input.WorkshopTiers.Length - 1 ? day.Fourth : day.Main;
+            shops.Add((input.WorkshopTiers[i], seq));
+        }
+
+        // Build start/finish events.
+        var finishes = new List<(int Hour, int Tier, CraftInfo Craft, bool Efficient)>();
+        var effStarts = new List<int>();
+        foreach (var (tierLevel, seq) in shops)
+        {
+            var h = 0;
+            CraftInfo? prev = null;
+            foreach (var id in seq)
+            {
+                var c = input.Data.Crafts[id];
+                var eff = prev != null && prev.Id != c.Id && c.SharesTheme(prev);
+                if (eff) effStarts.Add(h);
+                h += c.Hours;
+                finishes.Add((h, tierLevel, c, eff));
+                prev = c;
+            }
+        }
+
+        var today = new Dictionary<uint, int>();
+        double total = 0, certain = 0;
+        var g = groove;
+        for (var hour = 0; hour <= 24; hour++)
+        {
+            var done = finishes.Where(f => f.Hour == hour).ToList();
+            foreach (var f in done)
+            {
+                var (v, sure) = ExpectedValue(f.Craft, cycle, f.Tier, g, Sold(sold, f.Craft.Id) + Sold(today, f.Craft.Id));
+                v *= f.Efficient ? 2 : 1;
+                total += v;
+                if (sure) certain += v;
+            }
+            foreach (var f in done)
+                today[f.Craft.Id] = Sold(today, f.Craft.Id) + (f.Efficient ? 2 : 1);
+
+            var starts = effStarts.Count(s => s == hour);
+            g = Math.Min(input.GrooveCap, g + starts);
+        }
+
+        if (apply)
+            foreach (var (id, qty) in today)
+                sold[id] = Sold(sold, id) + qty;
+
+        return new SimResult(total, certain, g);
+    }
+
+    /// <summary>Value of one (non-efficient) craft, averaged over its possible supply paths.</summary>
+    private (double Value, bool Certain) ExpectedValue(CraftInfo c, int cycle, int workshopTier, int groove, int soldSoFar)
+    {
+        var paths = input.Candidates.TryGetValue(c.Id, out var p) ? p : null;
+        var count = paths?.Count ?? SupplyModel.Patterns;
+        var pop = input.Data.PopularityRatioFor(input.PopularityRow, c.Id) / 100f;
+        var craftValue = MathF.Floor(c.BaseValue * (input.Data.WorkshopRatioFor(workshopTier) / 100f) * ((100 + groove) / 100f));
+
+        double sum = 0;
+        int? firstTier = null;
+        var sameTier = true;
+        for (var i = 0; i < count; i++)
+        {
+            var path = paths?[i] ?? i;
+            var tier = SupplyModel.Tier(SupplyModel.BaseSupply(path, cycle) + soldSoFar);
+            firstTier ??= tier;
+            sameTier &= tier == firstTier;
+            sum += MathF.Floor(craftValue * pop * (SupplyModel.TierRatio[tier] / 100f));
+        }
+        return (sum / count, sameTier);
+    }
+
+    private static int Sold(Dictionary<uint, int> sold, uint id) => sold.TryGetValue(id, out var n) ? n : 0;
+
+    private void AddMaterials(Dictionary<uint, int> totals, List<uint> seq, int times)
+    {
+        foreach (var id in seq)
+            foreach (var m in input.Data.Crafts[id].Materials)
+                totals[m.PouchId] = (totals.TryGetValue(m.PouchId, out var n) ? n : 0) + m.Amount * times;
+    }
+}

@@ -1,0 +1,57 @@
+Season 223 (Nov 24 - 30) Recommendations for Rank 9
+Cycle 1
+:zzz: Always Rest :zzz:
+Cycle 2
+All Workshops
+:OC_ParsnipSalad: Parsnip Salad (4h)
+:OC_BoiledEgg: Boiled Egg (4h)
+:OC_ParsnipSalad: Parsnip Salad (4h)
+:OC_BoiledEgg: Boiled Egg (4h)
+:OC_Butter: Butter (4h)
+:OC_TomatoRelish: Tomato Relish (4h)
+Grooveless Value
+2937 :OC_SeafarerCowrie:
+Cycle 3
+All Workshops
+:OC_HornCraft: Horn (6h)
+:OC_Hora: Hora (6h)
+:OC_HornCraft: Horn (6h)
+:OC_Hora: Hora (6h)
+Grooveless Value
+4182
+With 15 Groove
+4773 :OC_SeafarerCowrie:
+Cycle 4
+:zzz: Rest :zzz:
+Cycle 5
+All Workshops
+:OC_Brush: Brush (4h)
+:OC_SpruceRoundShield: Spruce Round Shield (8h)
+:OC_Brush: Brush (4h)
+:OC_SpruceRoundShield: Spruce Round Shield (8h)
+Grooveless Value
+4644
+With 24 Groove
+5721 :OC_SeafarerCowrie:
+Cycle 6
+All Workshops
+:OC_Necklace: Necklace (4h)
+:OC_SilverEarCuffs: Silver Ear Cuffs (8h)
+:OC_Necklace: Necklace (4h)
+:OC_SilverEarCuffs: Silver Ear Cuffs (8h)
+Grooveless Value
+4443
+With 33 Groove
+5688 :OC_SeafarerCowrie:
+Cycle 7
+All Workshops
+:OC_SquidInk: Squid Ink (4h)
+:OC_IslefishPie: Islefish Pie (6h)
+:OC_SharkOil: Shark Oil (8h)
+:OC_IslefishPie: Islefish Pie (6h)
+Grooveless Value
+3696
+With 35 Groove
+4734 :OC_SeafarerCowrie:
+Total Weekly Value
+23,853 :OC_SeafarerCowrie:

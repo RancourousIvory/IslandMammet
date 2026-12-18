@@ -1,0 +1,7 @@
+<Project Sdk="Dalamud.NET.Sdk/15.0.0">
+  <PropertyGroup>
+    <Version>0.1.0.0</Version>
+    <Description>Daily Island Sanctuary chore reminders: pasture, cropland, granary, workshop.</Description>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+</Project>

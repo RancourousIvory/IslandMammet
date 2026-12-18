@@ -1,0 +1,9 @@
+{
+  "Author": "RancourousIvory",
+  "Name": "Island Mammet",
+  "Punchline": "Reminds you to do your Island Sanctuary dailies.",
+  "Description": "Tracks the island pasture (leavings collected, animals under care), cropland (produce collected, plots under care), granary expeditions (collected and next one set) and the workshop agenda (next week's rotation set). Reminds you on login and when you enter the island until each is done for the current island day.",
+  "ApplicableVersion": "any",
+  "RepoUrl": "https://github.com/RancourousIvory/IslandMammet",
+  "Tags": ["island", "sanctuary", "reminder", "daily"]
+}
