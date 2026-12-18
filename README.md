@@ -116,6 +116,10 @@ A ReSanctuary-style todo list, with targets added up from the rank-up items inst
 - Options: include next rank's upgrades, hide finished rows.
 - A small **Needed widget** (on by default, island only) lists what's still short; hover for the source, click to flag the spot.
 
+## Language support
+
+English game clients only, for now. Want another language? [Open an issue](https://github.com/RancourousIvory/IslandMammet/issues/new) and say which one you play in.
+
 ## Install
 
 Island Mammet isn't in the official Dalamud plugin list. Add its custom repository instead:
