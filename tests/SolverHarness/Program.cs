@@ -79,6 +79,11 @@ var impossible = new Solver(new SolverInput
 Check(impossible.Total == 0 && impossible.Days.Count == 7 && impossible.Days.All(d => d.Rest) && impossible.Notes.Count == 1,
     "an impossible week is worth 0 and says why");
 
+// Flags read in game from an island with every tool up to row 15 except the Steel Hammer (row 14).
+byte[] toolFlags = [0x7F, 0xDF, 0x00];
+Check(Enumerable.Range(1, 19).Where(r => ToolRecipe.IsOwned(toolFlags, (uint)r)).SequenceEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 15]),
+    "owned tools match the game's flags");
+
 Console.WriteLine(fails == 0 ? "\nAll checks passed." : $"\n{fails} check(s) failed.");
 Environment.ExitCode = fails == 0 ? 0 : 1;
 

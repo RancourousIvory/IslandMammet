@@ -40,7 +40,15 @@ public sealed record MaterialSource(SourceKind Kind, string Text, float X = 0, f
 /// <summary>
 /// A sanctuary tool recipe. <c>KeyItemId</c> is the MJIKeyItem row.
 /// </summary>
-public sealed record ToolRecipe(uint RecipeId, uint KeyItemId, string Name, Material[] Materials);
+public sealed record ToolRecipe(uint RecipeId, uint KeyItemId, string Name, Material[] Materials)
+{
+    /// <summary>
+    /// Whether a tool (MJIKeyItem row) is owned, the way the game's own check does it: the byte is row / 8, but
+    /// the bit is (row - 1) % 8. So rows 8 and 16 are the top bit of the byte after the one you'd expect.
+    /// </summary>
+    public static bool IsOwned(ReadOnlySpan<byte> flags, uint row) =>
+        row > 0 && row / 8 < flags.Length && (flags[(int)(row / 8)] & (1 << (int)((row - 1) % 8))) != 0;
+}
 
 /// <summary>A non-tool island recipe (feed, restraints) and the storehouse item it makes.</summary>
 public sealed record ProductRecipe(uint RecipeId, uint ProductPouchId, int Yield, Material[] Materials);

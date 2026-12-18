@@ -227,10 +227,9 @@ public sealed unsafe class Tracker
         lastStockRead = now;
         ReadStock(s, now);
 
-        // Owned tools: a 3-byte bitfield where MJIKeyItem row n is bit n - 1. Read directly, because the
-        // game library's own check uses bit n, and throws past the end.
+        // Read directly (see ToolRecipe.IsOwned): the game library's own check uses the wrong bits.
         var keyBits = mji->IslandState.UnlockedKeyItems.ToArray();
-        bool Owned(uint row) => row > 0 && (row - 1) / 8 < keyBits.Length && (keyBits[(int)((row - 1) / 8)] & (1 << (int)((row - 1) % 8))) != 0;
+        bool Owned(uint row) => ToolRecipe.IsOwned(keyBits, row);
         LastToolDiagnostics = $"Tool bits: {string.Join(" ", keyBits.Select(b => b.ToString("X2")))} · " +
             string.Join(", ", plugin.Data.Tools.Select(t => $"{t.KeyItemId}={(Owned(t.KeyItemId) ? 1 : 0)}"));
         foreach (var tool in plugin.Data.Tools)
