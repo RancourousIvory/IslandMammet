@@ -1,0 +1,68 @@
+# Builds the plugin when a version tag (v1.2.3.4) is pushed, attaches latest.zip to a
+# GitHub release, and regenerates repo.json on main so Dalamud sees the update.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    env:
+      DALAMUD_HOME: ${{ github.workspace }}\dalamud
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Download Dalamud
+        shell: pwsh
+        run: |
+          Invoke-WebRequest https://goatcorp.github.io/dalamud-distrib/latest.zip -OutFile dalamud.zip
+          Expand-Archive dalamud.zip -DestinationPath $env:DALAMUD_HOME -Force
+
+      - name: Build
+        shell: pwsh
+        run: |
+          $version = '${{ github.ref_name }}'.TrimStart('v')
+          dotnet build IslandMammet/IslandMammet.csproj -c Release -p:Version=$version
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          gh release create '${{ github.ref_name }}' IslandMammet/bin/Release/IslandMammet/latest.zip `
+            --title '${{ github.ref_name }}' --generate-notes
+
+      - name: Update repo.json on main
+        shell: pwsh
+        run: |
+          $tag = '${{ github.ref_name }}'
+          $manifest = Get-Content IslandMammet/bin/Release/IslandMammet/IslandMammet.json -Raw | ConvertFrom-Json
+          $url = "https://github.com/${{ github.repository }}/releases/download/$tag/latest.zip"
+          $manifest | Add-Member DownloadLinkInstall $url -Force
+          $manifest | Add-Member DownloadLinkUpdate $url -Force
+          $manifest | Add-Member DownloadLinkTesting $url -Force
+          $manifest | Add-Member IsHide $false -Force
+          $manifest | Add-Member IsTestingExclusive $false -Force
+          $manifest | Add-Member LastUpdate ([DateTimeOffset]::UtcNow.ToUnixTimeSeconds()) -Force
+
+          git fetch origin main
+          git checkout -B main origin/main
+          ConvertTo-Json @($manifest) -Depth 5 | Set-Content repo.json -Encoding utf8NoBOM
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add repo.json
+          git diff --cached --quiet
+          if ($LASTEXITCODE -ne 0) {
+            git commit -m "Update repo.json for $tag"
+            git push origin main
+          }
+          exit 0

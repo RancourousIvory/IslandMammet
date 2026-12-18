@@ -116,7 +116,20 @@ A ReSanctuary-style todo list, with targets added up from the rank-up items inst
 - Options: include next rank's upgrades, hide finished rows.
 - A small **Needed widget** (on by default, island only) lists what's still short; hover for the source, click to flag the spot.
 
-## Install (dev plugin)
+## Install
+
+Island Mammet isn't in the official Dalamud plugin list. Add its custom repository instead:
+
+1. In game, type `/xlsettings` and open the **Experimental** tab.
+2. Under **Custom Plugin Repositories**, paste this URL into an empty row, click **+**, tick **Enabled**, and **Save**:
+   ```
+   https://raw.githubusercontent.com/RancourousIvory/IslandMammet/main/repo.json
+   ```
+3. Type `/xlplugins`, search for **Island Mammet** and install it. Updates arrive through the plugin installer like any other plugin.
+
+Custom repositories aren't reviewed by the Dalamud team. Only add repositories you trust.
+
+## Building from source
 
 1. Build: `dotnet build -c Release` in `IslandMammet/` (needs the .NET 10 SDK and XIVLauncher installed).
 2. In game: `/xlsettings` → **Experimental** → **Dev Plugin Locations** → add
@@ -124,6 +137,10 @@ A ReSanctuary-style todo list, with targets added up from the rank-up items inst
 3. `/xlplugins` → **Dev Tools** → **Installed Dev Plugins** → enable **Island Mammet**.
 
 After a rebuild, disable and re-enable the plugin (or turn on auto-reload in the dev plugin list).
+
+## Releasing
+
+Push a version tag such as `v0.1.0.0`. The Release workflow builds the plugin with that version, attaches `latest.zip` to a GitHub release, and updates `repo.json` on `main`.
 
 ## Testing the solver outside the game
 
@@ -134,22 +151,6 @@ dotnet run -c Release --project tests/SolverHarness -- "<FFXIV>\game\sqpack" 20 
 ```
 
 (args: sqpack folder, island rank, popularity row)
-
-## Not yet checked in game
-
-These were built against the installed FFXIVClientStructs layout but haven't been tested on a real island yet:
-
-- Supply bytes: high nibble = supply tier, low nibble = demand shift, indexed by craft row; and that they're filled after opening the supply & demand view.
-- That `CurrencyManager.GetItemCount` returns live storehouse counts for island materials (falls back to the storehouse window's list). Settings → Diagnostics shows which source was used.
-- That building levels read 1-based (Workshop III = 3) and landmark counting is right (groove cap).
-- That agenda entries' `StartingSlot` is the start hour and `Efficient` matches the game's bonus.
-- That `MJIManager.ScheduleCraft(craft, startHour, cycle, workshop)` takes the same 0–13 cycle numbering as the agenda display. Try **Set in agenda** on a single day first; the writer checks the result and stops if it's wrong.
-
-- That `AgentMJICraftSchedule.Data->CycleDisplayed` counts 0–6 for this week and 7–13 for next week.
-- That bit *n* of `RestCycles` means cycle *n* is a rest day.
-- That pasture animal data is loaded anywhere on the island, not only near the pasture.
-- That `MJIAnimal.AutoFoodItemId` is the feed item the mammet uses for each animal under care.
-- That `IslandState.VillageDevelopmentLevel` compared with `MJIBuildingPlace` / `MJILandmarkPlace` column `Unknown3` gives the cleared plots and landmark slots (empty-slot check).
 
 ## License
 
