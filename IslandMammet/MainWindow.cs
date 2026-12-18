@@ -738,13 +738,14 @@ public sealed class MainWindow : ThemedWindow
             ImGui.TextUnformatted("Buildings: " + plugin.Tracker.LastBuildingDiagnostics);
             ImGui.TextUnformatted(plugin.Tracker.LastStockDiagnostics);
             ImGui.TextUnformatted(plugin.Tracker.LastToolDiagnostics);
+            ImGui.TextUnformatted(plugin.Tracker.LastDemandDiagnostics);
             ImGui.TextUnformatted("Agenda: " + plugin.Tracker.LastAgendaDiagnostics);
             var ch = plugin.Character;
             if (ch != null)
                 ImGui.TextUnformatted($"Workshops in use: {ch.Island.WorkshopsInUse} · built tiers: {string.Join(",", ch.Island.WorkshopLevels)} · granaries: {string.Join(",", ch.Island.GranaryLevels)}");
             ImGui.PopTextWrapPos();
             if (ImGui.SmallButton("Copy diagnostics"))
-                ImGui.SetClipboardText($"Buildings: {plugin.Tracker.LastBuildingDiagnostics}{Environment.NewLine}Agenda: {plugin.Tracker.LastAgendaDiagnostics}{Environment.NewLine}{plugin.Tracker.LastStockDiagnostics}{Environment.NewLine}{plugin.Tracker.LastToolDiagnostics}");
+                ImGui.SetClipboardText($"Buildings: {plugin.Tracker.LastBuildingDiagnostics}{Environment.NewLine}Agenda: {plugin.Tracker.LastAgendaDiagnostics}{Environment.NewLine}{plugin.Tracker.LastStockDiagnostics}{Environment.NewLine}{plugin.Tracker.LastToolDiagnostics}{Environment.NewLine}{plugin.Tracker.LastDemandDiagnostics}");
         }
 
         if (changed)
