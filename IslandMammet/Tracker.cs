@@ -135,8 +135,11 @@ public sealed unsafe class Tracker
         s.ProgressRow = island.CurrentProgress;
         s.CabinLevel = island.CabinLevel;
         s.Groove = (int)mji->CurrentGroove;
-        LastDemandDiagnostics = $"Supply & demand: loaded={DemandLoaded(mji)} dirty={mji->DemandDirty} · " +
+        var demand = $"Supply & demand: loaded={DemandLoaded(mji)} dirty={mji->DemandDirty} · " +
             $"game cycle day {mji->CurrentCycleDay}, expected {IslandTime.CycleNumber(now) - 1} · popularity {mji->CurrentPopularity}/{mji->NextPopularity}";
+        if (demand != LastDemandDiagnostics)
+            Plugin.Log.Information(demand); // rare: only when the game loads new data or the day changes
+        LastDemandDiagnostics = demand;
         if (DemandLoaded(mji) && mji->CurrentCycleDay == IslandTime.CycleNumber(now) - 1)
         {
             s.CurrentPopularity = mji->CurrentPopularity;
@@ -297,28 +300,68 @@ public sealed unsafe class Tracker
     private static bool IsBuilt(byte placeId, bool underConstruction) => placeId != 0 && !underConstruction;
 
     /// <summary>
-    /// The agenda's rest days, bit n = cycle n (0-13), or 0 while they aren't loaded. Each week always has
-    /// at least one, so a week without any means there's nothing to go on yet.
+    /// Rest days for both weeks, bit n = cycle n (0-13), or 0 while they aren't known. Each week always has
+    /// at least one, so a week without any means they aren't loaded. From the agenda when it has them, else
+    /// from the manager's list (four cycle numbers, always in order).
     /// </summary>
     private static uint RestMask(AgentMJICraftSchedule.ScheduleData* data)
     {
         var mask = data->RestCycles & 0x3FFF;
-        return (mask & 0x7F) != 0 && mask >> 7 != 0 ? mask : 0;
+        if ((mask & 0x7F) != 0 && mask >> 7 != 0)
+            return mask;
+
+        var mji = MJIManager.Instance();
+        if (mji == null)
+            return 0;
+        var days = mji->CraftworksRestDays;
+        return days[0] < days[1] && days[1] < 7 && days[2] >= 7 && days[2] < days[3] && days[3] < 14
+            ? (1u << days[0]) | (1u << days[1]) | (1u << days[2]) | (1u << days[3])
+            : 0;
     }
 
-    /// <summary>Rest-day check for agenda cycle 0-13 (see ReadWorkshopAgenda). Callers also require the day to be empty.</summary>
-    public static bool IsRestDay(AgentMJICraftSchedule.ScheduleData* data, MJIManager* mji, int cycle)
-    {
-        if (RestMask(data) is var mask and not 0)
-            return (mask & (1u << cycle)) != 0;
+    /// <summary>Whether agenda cycle 0-13 is a rest day in game (false if rest days aren't known yet).</summary>
+    public static bool IsRestDay(AgentMJICraftSchedule.ScheduleData* data, int cycle) =>
+        (RestMask(data) & (1u << cycle)) != 0;
 
-        var restDays = mji->CraftworksRestDays;
-        var week = cycle / 7;
-        var dayOfWeek = cycle % 7;
-        // CraftworksRestDays may hold next week's days as the day of the week (0-6) or as the cycle
-        // index (7-13); accept either.
-        bool Match(byte d) => d == dayOfWeek || d == cycle;
-        return Match(restDays[week * 2]) || Match(restDays[week * 2 + 1]);
+    /// <summary>
+    /// Records the rest days of both weeks. They come from the rest-day list, not from paging to the day:
+    /// the agenda has nothing to load for a rest day.
+    /// </summary>
+    private static void RecordRestDays(AgentMJICraftSchedule.ScheduleData* data, CharacterState ch, DateTime now)
+    {
+        var mask = RestMask(data);
+        if (mask == 0)
+            return;
+
+        var season = EnsureSeason(ch, now);
+        var rests = new HashSet<DateTime>();
+        for (var c = 0; c < 14; c++)
+        {
+            var day = IslandTime.WeekStart(now).AddDays(c);
+            if ((mask & (1u << c)) != 0)
+            {
+                rests.Add(day);
+                ch.ScheduledDays.Add(day);
+                ch.AgendaByDay[day] = new();
+                if (c < 7)
+                {
+                    season.RestCycles.Add(c + 1);
+                    season.Agenda.Remove(c + 1);
+                }
+                continue;
+            }
+
+            // No longer a rest day: forget it until its schedule has been seen.
+            if (ch.AgendaByDay.TryGetValue(day, out var shops) && shops.Count == 0)
+            {
+                ch.AgendaByDay.Remove(day);
+                ch.ScheduledDays.Remove(day);
+            }
+            if (c < 7)
+                season.RestCycles.Remove(c + 1);
+        }
+        ch.GameRestDays = rests;
+        UpdateNextWeek(ch, now);
     }
 
     public static SeasonLog EnsureSeason(CharacterState ch, DateTime now)
@@ -526,6 +569,7 @@ public sealed unsafe class Tracker
         var data = agent->Data;
         if ((data->Flags2 & AgentMJICraftSchedule.DataFlags2.ReviewMaterialsOnly) != 0)
             return; // only the material allocation window is open; no schedule is loaded
+        RecordRestDays(data, ch, now);
         int cycle = data->CycleDisplayed;
         if (cycle is < 0 or > 13)
             return;
@@ -544,9 +588,9 @@ public sealed unsafe class Tracker
             builtWorkshops = 4; // island stats not read yet; the agenda only lists real workshops anyway
 
         // The game doesn't load a schedule for a rest day, so what's in memory may be the last day shown.
-        var knownRest = (RestMask(data) & (1u << cycle)) != 0;
+        var rest = IsRestDay(data, cycle);
         var scheduled = 0;
-        for (var i = 0; !knownRest && i < builtWorkshops && i < data->WorkshopSchedules.Length; i++)
+        for (var i = 0; !rest && i < builtWorkshops && i < data->WorkshopSchedules.Length; i++)
             if (data->WorkshopSchedules[i].NumScheduleEntries > 0)
                 scheduled++;
 
@@ -557,23 +601,15 @@ public sealed unsafe class Tracker
             island.WorkshopsInUse = Math.Min(scheduled, Math.Max(builtWorkshops, scheduled));
         var needed = island.WorkshopsInUse > 0 ? island.WorkshopsInUse : builtWorkshops;
 
-        // Rest days: MJIManager.CraftworksRestDays holds 4 bytes, read as (this week, this week,
-        // next week, next week) day numbers 0-6. The agent's RestCycles bitmask is also checked.
-        // Only an empty day can be a rest day.
         var restDays = mji->CraftworksRestDays;
         var week = cycle / 7;
         var dayOfWeek = cycle % 7;
-        var rest = scheduled == 0 && IsRestDay(data, mji, cycle);
 
         LastAgendaDiagnostics =
             $"cycle shown {cycle} (week {week + 1} day {dayOfWeek + 1}) · scheduled workshops {scheduled}/{builtWorkshops} (in use {needed}) · " +
             $"RestCycles 0x{data->RestCycles:X} NewRestCycles 0x{data->NewRestCycles:X} · CraftworksRestDays [{string.Join(", ", restDays.ToArray())}] · " +
             $"flags {data->Flags1}/{data->Flags2} update {data->UpdateState} · " +
             $"rest={rest}";
-
-        if (RestMask(data) is var restMask and not 0)
-            ch.GameRestDays = Enumerable.Range(0, 14).Where(c => (restMask & (1u << c)) != 0)
-                .Select(c => IslandTime.WeekStart(now).AddDays(c)).ToHashSet();
 
         var day = IslandTime.WeekStart(now).AddDays(cycle);
         var dayOk = rest || (scheduled > 0 && scheduled >= needed);
@@ -708,16 +744,8 @@ public sealed unsafe class Tracker
     /// </summary>
     public static bool AgendaReady(AgentMJICraftSchedule.ScheduleData* data)
     {
-        // Rest days have no schedule to load, and the agenda's flags never say they're ready.
-        if (data->CycleDisplayed <= 13 && (RestMask(data) & (1u << data->CycleDisplayed)) != 0)
-            return true;
-
-        var busy0 = (data->Flags2 & (AgentMJICraftSchedule.DataFlags2.DisableInteraction |
-                                     AgentMJICraftSchedule.DataFlags2.DerivedDataDirty)) != 0;
-        // Rest days not loaded from the agenda yet: go by the manager's list, once the agenda isn't busy.
-        var mji = MJIManager.Instance();
-        int shown = data->CycleDisplayed;
-        if (!busy0 && mji != null && shown is >= 0 and <= 13 && IsRestDay(data, mji, shown) && !AnyScheduled(data))
+        // Rest days have no schedule to load, so the agenda's flags never say they're ready.
+        if (data->CycleDisplayed <= 13 && IsRestDay(data, data->CycleDisplayed))
             return true;
 
         var available = (data->Flags2 & AgentMJICraftSchedule.DataFlags2.ScheduleDataAvailable) != 0;
@@ -750,6 +778,14 @@ public sealed unsafe class Tracker
             return;
         }
 
+        // Rest days are recorded from the rest-day list, so there's no need to page to them.
+        if (scanTarget >= 0 && IsRestDay(agent->Data, scanTarget))
+        {
+            ScanDone++;
+            scanTarget = -1;
+            return;
+        }
+
         if (scanTarget >= 0)
         {
             // Wait until the day is shown and loaded for a few frames in a row; ReadWorkshopAgenda then
@@ -767,6 +803,8 @@ public sealed unsafe class Tracker
             }
             else if (nowMs - scanStart > ScanTimeoutMs)
             {
+                Plugin.Log.Information($"Agenda scan: cycle {scanTarget} didn't load (shown {agent->Data->CycleDisplayed}, rest mask 0x{RestMask(agent->Data):X}, " +
+                    $"flags {agent->Data->Flags1}/{agent->Data->Flags2}, update {agent->Data->UpdateState})");
                 if (scanRetried) { ScanSkipped.Add(scanTarget); ScanDone++; }
                 else scanRetry.Add(scanTarget);
                 scanTarget = -1;
@@ -785,6 +823,8 @@ public sealed unsafe class Tracker
         if (scanQueue.Count > 0)
         {
             scanTarget = scanQueue.Dequeue();
+            if (IsRestDay(agent->Data, scanTarget))
+                return; // counted on the next step
             scanStart = Environment.TickCount64;
             scanReadyFrames = 0;
             scanSettled = false;

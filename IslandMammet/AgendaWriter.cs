@@ -175,6 +175,11 @@ public sealed unsafe class AgendaWriter
                     return;
                 }
                 job = jobs.Dequeue();
+                if (Tracker.IsRestDay(data, job.CycleIndex)) // the agenda may not even switch to a rest day
+                {
+                    Skip("it's a rest day in game (change the rest days first)");
+                    return;
+                }
                 agent->SetDisplayedCycle(job.CycleIndex);
                 Enter(Phase.Show);
                 return;
@@ -186,7 +191,7 @@ public sealed unsafe class AgendaWriter
                     return;
                 }
 
-                if (Tracker.IsRestDay(data, mji, job!.CycleIndex))
+                if (Tracker.IsRestDay(data, job!.CycleIndex))
                 {
                     Skip("it's a rest day in game (change the rest days first)");
                     return;

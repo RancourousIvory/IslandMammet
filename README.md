@@ -43,7 +43,7 @@ It also shows a line (each can be turned off in Settings) when:
 The game only keeps the agenda in memory while the agenda window is open, and only for the cycle on screen. To let the plugin see it:
 
 1. Open the workshop agenda on the island. An **Island Mammet panel** appears docked to its right.
-2. Click **Scan both weeks** there (or page through the days yourself). The scan pages through all 14 days, waits for each one to finish loading (next week's days come from the server the first time), retries any that don't, and then returns to the day you were on.
+2. Click **Scan both weeks** there (or page through the days yourself). The scan pages through every working day of both weeks (rest days come from the game's own rest-day list), waits for each one to finish loading (next week's days come from the server the first time), retries any that don't, and then returns to the day you were on.
 
 The panel also shows next week's status (n/7 set), whether tomorrow matches the plan, and, if agenda writing is enabled, **Fill this week / Fill next week from plan**. It can be turned off in Settings.
 
