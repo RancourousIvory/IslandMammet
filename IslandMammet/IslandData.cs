@@ -38,11 +38,9 @@ public sealed record MaterialSource(SourceKind Kind, string Text, float X = 0, f
 }
 
 /// <summary>
-/// A sanctuary tool recipe. <c>KeyItemId</c> is the MJIKeyItem row; <c>KeyItemBit</c> is that row's column 0.
-/// Which of the two the game's 24-bit owned-tool field is indexed by isn't confirmed (they differ from row 7 on),
-/// so the tracker checks both.
+/// A sanctuary tool recipe. <c>KeyItemId</c> is the MJIKeyItem row.
 /// </summary>
-public sealed record ToolRecipe(uint RecipeId, uint KeyItemId, ushort KeyItemBit, string Name, Material[] Materials);
+public sealed record ToolRecipe(uint RecipeId, uint KeyItemId, string Name, Material[] Materials);
 
 /// <summary>A non-tool island recipe (feed, restraints) and the storehouse item it makes.</summary>
 public sealed record ProductRecipe(uint RecipeId, uint ProductPouchId, int Yield, Material[] Materials);
@@ -188,7 +186,7 @@ public sealed class IslandData
                         Mats(pouchIds, r.Amount.Select(a => (int)a))));
                 continue;
             }
-            Tools.Add(new ToolRecipe(r.RowId, r.KeyItem.RowId, (ushort)r.KeyItem.Value.Unknown0, r.KeyItem.Value.Item.Value.Name.ExtractText(),
+            Tools.Add(new ToolRecipe(r.RowId, r.KeyItem.RowId, r.KeyItem.Value.Item.Value.Name.ExtractText(),
                 Mats(pouchIds, r.Amount.Select(a => (int)a))));
         }
 

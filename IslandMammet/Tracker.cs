@@ -224,17 +224,15 @@ public sealed unsafe class Tracker
         lastStockRead = now;
         ReadStock(s, now);
 
-        // Owned tools. The bitfield is 3 bytes, so indexes past 23 must not be passed to the game's check
-        // (it throws). The row id and MJIKeyItem column 0 disagree from row 7 on and it isn't confirmed
-        // which one the game uses, so a tool counts as owned if either bit is set; the Rank up tab also
-        // lets you tick a tool as made.
+        // Owned tools: a 3-byte bitfield where MJIKeyItem row n is bit n - 1. Read directly, because the
+        // game library's own check uses bit n, and throws past the end.
         var keyBits = mji->IslandState.UnlockedKeyItems.ToArray();
-        bool Bit(uint i) => i < keyBits.Length * 8 && (keyBits[(int)(i / 8)] & (1 << (int)(i % 8))) != 0;
+        bool Owned(uint row) => row > 0 && (row - 1) / 8 < keyBits.Length && (keyBits[(int)((row - 1) / 8)] & (1 << (int)((row - 1) % 8))) != 0;
         LastToolDiagnostics = $"Tool bits: {string.Join(" ", keyBits.Select(b => b.ToString("X2")))} · " +
-            string.Join(", ", plugin.Data.Tools.Select(t => $"{t.KeyItemId}/{t.KeyItemBit}={(Bit(t.KeyItemId) ? 1 : 0)}{(Bit(t.KeyItemBit) ? 1 : 0)}"));
+            string.Join(", ", plugin.Data.Tools.Select(t => $"{t.KeyItemId}={(Owned(t.KeyItemId) ? 1 : 0)}"));
         foreach (var tool in plugin.Data.Tools)
         {
-            if (Bit(tool.KeyItemId) || Bit(tool.KeyItemBit))
+            if (Owned(tool.KeyItemId))
                 s.OwnedTools.Add(tool.KeyItemId);
             else
                 s.OwnedTools.Remove(tool.KeyItemId);
@@ -526,6 +524,8 @@ public sealed unsafe class Tracker
             return;
 
         var data = agent->Data;
+        if ((data->Flags2 & AgentMJICraftSchedule.DataFlags2.ReviewMaterialsOnly) != 0)
+            return; // only the material allocation window is open; no schedule is loaded
         int cycle = data->CycleDisplayed;
         if (cycle is < 0 or > 13)
             return;
